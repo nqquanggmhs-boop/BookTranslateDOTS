@@ -4,6 +4,8 @@
 
 ### Tính năng
 
+- #20, #26: [Kiểm đủ chương trước khi dựng hai bản xem thử](docs/proof-bundle.md#kiểm-đủ-chương-trước-khi-dựng-hai-bản-xem-thử) cho một lô tiêu chuẩn. Dừng khi thiếu trang, sai danh sách mục hoặc gặp trang cần kiểm riêng; không ký duyệt hay thay gói v1.
+
 - #7: `proof.html` có danh sách lỗi chặn, cảnh báo và học liệu theo thứ tự ưu tiên. Mỗi dòng ghi chương, trang và liên kết hai chiều; không thay bản đọc, quyết định duyệt hay biên nhận.
 
 - #26: [Bản kiểm trang bảng có dòng đầu và số trang in](docs/table-furniture.md) giữ màu nền ô, nét kẻ chung và liên kết đã đối chiếu. Chỉ áp dụng cho trang đã đo đúng phạm vi, không thay bước kiểm trực quan.

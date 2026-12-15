@@ -61,6 +61,33 @@ Nhận mã băm độc lập `SHA_INDEX` của `labels/index.json`. Ở **cả b
 
 Lệnh tái tạo ảnh từ dự án, font và bản dịch hiện hành, đối chiếu với từng phiếu trước khi nhúng. Hai PDF phải chứa đúng điểm ảnh đã duyệt, không đổi phần ngoài vùng chữ, không in đè nhãn lần hai. Nhãn trong ảnh không phải lớp chữ tìm kiếm được. Hình Tier 1 rộng hơn 507 pt sẽ dừng vì bản dàn lại sẽ phải thu nhỏ chữ. Kiểm riêng cả hai trang đã dựng; công cụ không nhận diện được nhãn thiếu trong danh mục hay tự xác nhận ý nghĩa. Chỉ mục được chép vào `proofs/label-reviews.json`; `bundle_scope.label_reviews_sha256` ràng buộc cả hai phiếu với chỉ mục đó. Đây không phải chữ ký số hay duyệt chuyên môn.
 
+### Kiểm đủ chương trước khi dựng hai bản xem thử
+
+Lệnh dưới đây chỉ dành cho **một lô chứa trọn một chương tiêu chuẩn**. Một lô có thể tự khớp với `candidate.json` ngay cả khi đã bỏ sót cả trang trước lúc nhập. Vì vậy, xác định riêng mã chương, số trang PDF đầu và cuối từ phân công, không suy ra từ lô. Dùng đúng bản đồ **toàn chương** đã nhập cùng lô và đúng PDF nguồn (tối đa 256 MiB, dùng chỉ số trang của tệp, không cắt và đánh lại số).
+
+Người đối chiếu lập `request.json` từ bản gốc, không chép danh sách ID từ đầu ra. Ví dụ trên mẫu giấy, thay hai chuỗi viết hoa bằng SHA-256 thực của từng tệp. Nhận SHA-256 của cả phiếu yêu cầu từ người đối chiếu qua kênh riêng. Băm ràng buộc các tệp, không xác minh danh tính hoặc thay cho người duyệt.
+
+```json
+{
+  "schema": 1, "chapter": "paper",
+  "coverage_sha256": "SHA_SCOPE", "source_pdf_sha256": "SHA_PDF",
+  "pages": [
+    {"source_page": 8, "printed": 3, "route": "standard",
+     "ids": ["head", "card", "card-label-1"]},
+    {"source_page": 9, "printed": 4, "route": "standard",
+     "ids": ["size_rows-r1c1", "size_rows-r1c2", "size_rows-r2c1", "size_rows-r2c2"]}
+  ]
+}
+```
+
+```sh
+python -m booktranslate.chapter_preflight job/project.json --chapter paper --first 8 --last 9 --source-pdf paper.pdf --source-map layout_manifest.json --request request.json --request-pin SHA_REQUEST --coverage scope.json --expected SHA_SCOPE --layout plan.json --font local.ttf --mask-reviews ink.json --out chapter-preview
+```
+
+- Mỗi trang cần đúng số in, thứ tự vùng, nhãn và ô. Bản đồ chỉ gồm `chapter_slug` và `pages` với các vùng đã hỗ trợ. Không tự bỏ trường lạ. Lệnh kiểm chữ nguồn ngang, một cụm `Tj` mỗi mục không phải nhãn, giữ ranh giới từ và kiểm điểm bắt đầu trong hộp đầu tiên. Ảnh RGB nội tuyến Tier 1 phải khớp vị trí và từng điểm ảnh. Vẫn phải kiểm toàn bộ nét chữ, độ tương phản, nội dung bên trong ảnh, nhãn chưa nhận diện và cả hai bản dàn bằng mắt.
+- Thiếu trang, lẫn luồng xử lý, hình Tier 2, bảng xoay/gộp, lệnh vẽ chưa hỗ trợ, liên kết, số trang in chưa rõ hoặc sai băm: **HOLD**, mã 2, không công bố thư mục đích. Không thu hẹp phạm vi hay đổi `route` để vượt kiểm tra. Giữ nguyên nguồn và chuyển phần vướng sang kiểm riêng; không coi kết quả từng phần là đã kiểm cả chương.
+- Nếu qua kiểm kỹ thuật, đối chiếu `chapter.json` với `preview/summary.json` và hai tệp `preview/proofs/original.pdf`, `preview/proofs/reflow.pdf`. Trạng thái chỉ là `needs_independent_reviews`. Lệnh không ký duyệt, không ghép trang đặc biệt, không xuất v1. `proof_bundle` thông thường ở bước 3 không tự áp dụng kiểm đủ chương này.
+
 ## 3. Xem hai bản và đánh giá riêng
 
 ```sh
@@ -89,8 +116,8 @@ Lệnh dựng lại hai PDF rồi kiểm lại băm, ánh xạ, thứ tự chữ
 Dùng Python 3.12, font TTF cục bộ có quyền nhúng đủ ký tự (thêm `--bold`, `--italic`, `--bold-italic` khi cần). Thử đầu cuối với ReportLab 4.4.10, Pillow 13.0.0, pypdf 6.21.4 và DejaVu Serif. Không tự tải gói hoặc font. Đặt biến `MEDLOOM_TEST_FONT` tới TTF để chạy thử trên Windows. Môi trường chỉ có thư viện chuẩn **bỏ qua** thử PDF thật, không được tính là đã kiểm đầu cuối.
 
 ```sh
-python -B -m unittest tests.test_proof_bundle tests.test_mask_proofs -v
-python -B -S -m unittest tests.test_proof_bundle tests.test_mask_proofs -v
+python -B -m unittest tests.test_chapter_preflight tests.test_proof_bundle tests.test_mask_proofs -v
+python -B -S -m unittest tests.test_chapter_preflight tests.test_proof_bundle tests.test_mask_proofs -v
 ```
 
 Mẫu giấy kiểm khôi phục nháp, mặt nạ, hai trang có chữ ngắt cột, nhãn và ô bảng. Chỉ bộ thử mới giả lập quyết định trên dữ liệu trung tính. Đối chiếu chữ chuẩn hóa Unicode và bỏ khoảng trắng, không chứng minh chữ có đủ độ tương phản hay không bị che. Chưa hỗ trợ lô không có đối tượng thị giác, một đoạn chia nhiều trang đích, bảng gộp/xoay, mặt nạ nhiều dải hoặc nền không phẳng cho nhãn xoay, hoặc công cụ kết xuất khác. Gặp trường hợp chưa hỗ trợ thì dừng và giữ nguyên bản gốc. Xem #20 và #26 trước khi áp dụng trên toàn tài liệu.
