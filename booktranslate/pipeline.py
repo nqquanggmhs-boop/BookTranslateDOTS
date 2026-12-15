@@ -90,6 +90,34 @@ def _citation_slots(en, vi):
     return slots
 
 
+# Narrow boundary for an unchanged terminal note after a prose date.
+_YEAR_CUE = re.compile(
+    r"(?<!\w)(?:in|year|năm)\s+((?:1[0-9]|20)[0-9]{2})(?!(?:\w|[.,]\d))", re.I
+)
+
+
+def _terminal_year_note(en, vi):
+    """Do not read sentence punctuation and an exact raised note ID as a decimal."""
+    if any(len(parts) < 5 or parts[-4] != "<sup>" or parts[-2] != "</sup>"
+           or parts[-1].strip() or not re.fullmatch(r"[1-9][0-9]{0,3}", parts[-3])
+           for parts in (en, vi)) or en[-3] != vi[-3]:
+        return set()
+    tails = []
+    for parts in (en, vi):
+        prose = parts[-5].rstrip()
+        if SPLIT in prose or not re.search(r"[^\W_]\.$", prose):
+            return set()
+        # A year in a previous sentence cannot explain the current note boundary.
+        tails.append(re.split(r"(?<=[.!?])\s+", prose)[-1])
+    for terminal, peer in (tails, tails[::-1]):
+        for year in _YEAR_CUE.finditer(terminal):
+            if terminal[year.end():] == "." and any(
+                hit[1] == year[1] for hit in _YEAR_CUE.finditer(peer)
+            ):
+                return {len(en) - 3}
+    return set()
+
+
 def _script_view(text: str | list[str], citations=frozenset()) -> tuple[list, str]:
     """Keep positional numeric evidence for each ordered sup/sub region."""
     parts = _script_parts(text) if isinstance(text, str) else text
@@ -154,7 +182,9 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
         error("inline_tags", "Restore balanced inline tags and their original order.")
     elif any(tag in SCRIPT_TAGS for tag in original):
         en_parts, vi_parts = _script_parts(source), _script_parts(vi)
-        citations = _citation_slots(en_parts, vi_parts) if unit["kind"] == "paragraph" else set()
+        citations = set()
+        if unit["kind"] == "paragraph":
+            citations = _citation_slots(en_parts, vi_parts) | _terminal_year_note(en_parts, vi_parts)
         if citations:
             problems.append({"severity": "warning", "code": "citation_boundary",
                              "message": f"Check note placement and punctuation ({len(citations)})."})

@@ -240,7 +240,22 @@ def _relation(between, first):
     return _WORDS.get(comparison, comparison) + sign
 
 
+# In English prose, only the literal hyphen of a standalone mid-ordinal is
+# lexical. Do this before folding genuine Unicode minus into ASCII signs.
+_MID_ORDINAL = re.compile(
+    r"(?<![\w+−-])mid-(?P<n>[1-9][0-9]{0,2})(?P<suffix>st|nd|rd|th)(?!\w)", re.I
+)
+
+
+def _mid_ordinal(match):
+    value = int(match["n"])
+    suffix = "th" if 11 <= value % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(value % 10, "th")
+    raw = match[0]
+    return raw.replace("-", " ", 1) if match["suffix"].casefold() == suffix else raw
+
+
 def _numbers(text):
+    text = _MID_ORDINAL.sub(_mid_ordinal, text)
     # Preserve unit powers through NFKC; convert only explicit scientific notation.
     text = re.sub(r"(?<=\d)([¼½¾⅐-⅞])", r" \1", text)
     text = _SUPER.sub(lambda m: "^" + ud.normalize("NFKC", m[0]), text)
