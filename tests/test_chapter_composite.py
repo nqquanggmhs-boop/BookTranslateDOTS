@@ -144,16 +144,21 @@ class Mixed(unittest.TestCase):
                                                  key_sha256=key_sha, **proofs_pins)])])
         self.out = root / "ledger"
 
-    def invoke(self, request):
+    def arguments(self, request, *, appendix=False):
         path = self.root / "request.json"
         sha = paper.save(path, request)
-        return subprocess.run([sys.executable, "-B", "-m", "booktranslate.chapter_composite",
+        args = [
             self.project, "--chapter", "paper", "--first", "8", "--last", "9",
             "--layout", self.plan, "--coverage", self.coverage, "--expected", self.pin,
             "--source-map", self.root / "source-map.json", "--source-pdf", self.source,
             "--request", path, "--request-pin", sha, "--font", paper.FONT,
-            "--mask-reviews", self.ink, "--companions", self.companions, "--out", self.out],
-            capture_output=True, timeout=60)
+            "--mask-reviews", self.ink, "--companions", self.companions, "--out", self.out]
+        return list(map(str, args)) + (["--appendix-preview"] if appendix else [])
+
+    def invoke(self, request, *, appendix=False):
+        return subprocess.run([sys.executable, "-B", "-m", "booktranslate.chapter_composite",
+                               *self.arguments(request, appendix=appendix)],
+                              capture_output=True, timeout=60)
 
     def test_complete_replayed_mixed_ledger_only(self):
         self.fixture()
@@ -220,4 +225,90 @@ class Mixed(unittest.TestCase):
                 "--source-map", self.root / "source-map.json", "--source-pdf", self.source,
                 "--request", request, "--request-pin", sha, "--font", paper.FONT,
                 "--mask-reviews", self.ink, "--companions", self.companions, "--out", self.out]))), 2)
+        self.assertFalse(self.out.exists())
+
+
+    def test_appendix_cli_replays_both_keys_and_preserves_legacy_ledger(self):
+        from pypdf import PdfReader
+
+        self.fixture()
+        result = self.invoke(self.request)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        legacy = (self.out / "chapter-ledger.json").read_bytes()
+        self.out = self.root / "appendix"
+        result = self.invoke(self.request, appendix=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        raw = (self.out / "chapter-ledger.json").read_bytes()
+        self.assertEqual(raw, legacy)
+        self.assertEqual(decode(result.stdout),
+                         dict(status="needs_combined_independent_review", ledger_sha256=digest(raw)))
+        receipt = decode((self.out / "appendix-proof.json").read_bytes())
+        self.assertEqual(receipt["ledger_sha256"], digest(raw))
+        self.assertFalse(receipt["same_page_vi"])
+        self.assertFalse(receipt["clinical_approval"])
+        self.assertFalse(receipt["authorizes_v1"])
+        key = self.companions / "archive/proofs/companion.pdf"
+        expected = PdfReader(key, strict=True)
+        for name, record in receipt["outputs"].items():
+            data = (self.out / name).read_bytes()
+            pdf = PdfReader(BytesIO(data), strict=True)
+            self.assertEqual(record["sha256"], digest(data))
+            self.assertEqual(len(pdf.pages), record["base_pages"] + len(expected.pages))
+            self.assertEqual(record["total_pages"], len(pdf.pages))
+            self.assertEqual([pdf.get_destination_page_number(x) for x in pdf.outline], [0, 2])
+            self.assertEqual(record["detached_keys"], [
+                dict(figure="archive", source_page=9, printed=4, baseline_caption_pages=[2],
+                     key_pages=[3, len(pdf.pages)], key_pdf_sha256=digest(key.read_bytes()))
+            ])
+            self.assertEqual([p.extract_text() for p in pdf.pages[2:]],
+                             [p.extract_text() for p in expected.pages])
+
+    def test_appendix_cli_cannot_bypass_failed_component_replay(self):
+        self.fixture()
+        key = self.companions / "archive/proofs/companion.pdf"
+        key.write_bytes(key.read_bytes() + b"\n")
+        result = self.invoke(self.request, appendix=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr.strip(), b"chapter_composite: HOLD: detached_replay")
+        self.assertFalse(self.out.exists())
+
+    def test_second_preview_failure_does_not_publish_even_the_ledger(self):
+        from booktranslate import chapter_appendix
+
+        self.fixture()
+        unmodified = chapter_appendix._write
+
+        def damaged(inputs, outline, title, subject):
+            if title.startswith("Reflow"):
+                changed = [inputs[-1], *inputs[:-1]]
+                return unmodified(changed, outline, title, subject)
+            return unmodified(inputs, outline, title, subject)
+
+        with patch.object(chapter_appendix, "_write", damaged):
+            self.assertEqual(main(self.arguments(self.request, appendix=True)), 2)
+        self.assertFalse(self.out.exists())
+
+    def test_unmodeled_outline_action_metadata_holds_even_with_valid_local_destinations(self):
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import NameObject
+        from booktranslate import chapter_appendix
+
+        self.fixture()
+        unmodified = chapter_appendix._write
+
+        def marked(inputs, outline, title, subject):
+            raw = unmodified(inputs, outline, title, subject)
+            writer = PdfWriter(clone_from=PdfReader(BytesIO(raw), strict=True))
+            action = writer.root_object["/Outlines"]["/First"]["/A"]
+            # An inert private key, not a second destination or executable action.
+            action[NameObject("/MedLoomTestMarker")] = NameObject("/Neutral")
+            packet = BytesIO()
+            writer.write(packet)
+            reopened = PdfReader(BytesIO(packet.getvalue()), strict=True)
+            self.assertEqual([(entry.title, reopened.get_destination_page_number(entry))
+                              for entry in reopened.outline], outline)
+            return packet.getvalue()
+
+        with patch.object(chapter_appendix, "_write", marked):
+            self.assertEqual(main(self.arguments(self.request, appendix=True)), 2)
         self.assertFalse(self.out.exists())

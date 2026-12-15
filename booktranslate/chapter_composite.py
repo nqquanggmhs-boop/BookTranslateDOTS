@@ -133,6 +133,8 @@ def main(argv=None):
         cli.add_argument("--" + name, required=True)
     for name in ("first", "last"):
         cli.add_argument("--" + name, type=int, required=True)
+    cli.add_argument("--appendix-preview", action="store_true",
+                     help="optional unreviewed pair with detached keys after both replays")
     args = cli.parse_args(argv)
     phase = "inventory"
     try:
@@ -172,6 +174,23 @@ def main(argv=None):
                                               request, base, inventory)
                 snapshots.update(pins)
                 detached[uid]["baseline_caption"] = audit["segments"][uid]
+            receipt = dict(schema=1, status="composite_review_required", request_sha256=args.request_pin,
+                           source_pdf_sha256=request["source_pdf_sha256"], first=args.first, last=args.last,
+                           baseline_not_composite={k: base[k] for k in (
+                               "original_sha256", "reflow_sha256", "audit_sha256", "coverage_sha256")},
+                           detached=detached, full_chapter_proofs=False, clinical_approval=False,
+                           authorizes_v1=False)
+            ledger = encode(receipt)
+            files = {"chapter-ledger.json": ledger}
+            output_status = receipt["status"]
+            if args.appendix_preview:
+                from .chapter_appendix import _build
+
+                phase = "appendix_preview"
+                previews, combined = _build(work / "base/proofs", base, detached, args.companions,
+                                            ledger_pin=digest(ledger))
+                files.update(previews, **{"appendix-proof.json": encode(combined)})
+                output_status = combined["status"]
             phase = "snapshot_changed"
             require(digest(read(args.source_pdf, PDF_LIMIT)) == request["source_pdf_sha256"] and
                     digest(read(args.source_map)) == inventory["source_layout_sha256"] and
@@ -183,18 +202,12 @@ def main(argv=None):
                     {path.name for path in args.companions.iterdir()} == archival.keys() and
                     all(digest(read(path, PDF_LIMIT)) == pin for path, pin in snapshots.items()),
                     "inputs changed during replay")
-            receipt = dict(schema=1, status="composite_review_required", request_sha256=args.request_pin,
-                           source_pdf_sha256=request["source_pdf_sha256"], first=args.first, last=args.last,
-                           baseline_not_composite={k: base[k] for k in (
-                               "original_sha256", "reflow_sha256", "audit_sha256", "coverage_sha256")},
-                           detached=detached, full_chapter_proofs=False, clinical_approval=False,
-                           authorizes_v1=False)
             with publish(args.out) as target:
-                write_files(target, {"chapter-ledger.json": encode(receipt)})
+                write_files(target, files)
     except Exception:
         print("chapter_composite: HOLD: " + phase, file=sys.stderr)
         return 2
-    print(json.dumps(dict(status=receipt["status"], ledger_sha256=digest(encode(receipt))),
+    print(json.dumps(dict(status=output_status, ledger_sha256=digest(ledger)),
                      sort_keys=True))
     return 0
 
