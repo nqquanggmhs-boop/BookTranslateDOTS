@@ -246,6 +246,31 @@ class Workflow(unittest.TestCase):
         self.assertIn("numeric_script", self.script_errors(
             "2 cm and 3 cm<sup>2</sup>", "3 cm và 2 cm<sup>2</sup>"))
 
+    def test_cli_requires_review_of_identical_note_after_sentence_stop(self):
+        path = self.directory / "source.json"
+        source = obj(path)
+        source["chapters"][0]["segments"][2]["text"] = "Paper.<sup>7</sup>"
+        path.write_bytes(encode(source))
+        values = {u["uid"]: u["vi"] for u in obj(self.translations)["units"]}
+        values["a3"] = "Giấy<sup>7</sup>"
+        self.translations.write_bytes(encode(load_project(self.path).packet(values)))
+        proof = self.temp / "proof"
+        meta = self.cli("check", self.path, "--out", proof)
+        self.assertEqual(meta["status"], "needs_review")
+        notes = [p for p in obj(proof / "qa.json")["findings"] if p["id"] == "a3"]
+        self.assertEqual([p["code"] for p in notes], ["citation_boundary"])
+        decision = self.decide()
+        decision["acknowledge"].remove(notes[0]["finding_id"])
+        self.approval.write_bytes(encode(decision))
+        self.assertIn("acknowledge", self.cli("release", self.path, "--review", self.approval,
+                                              "--out", self.out, code=2))
+        self.assertFalse(self.out.exists())
+        self.approval.write_bytes(encode(self.decide()))
+        info = self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+        self.cli("verify", self.out, "--expected", info["receipt_sha256"])
+        segment = obj(self.out / "book.json")["segments"][2]
+        self.assertEqual((segment["text"], segment["vi"]), ("Paper.<sup>7</sup>", values["a3"]))
+
     def test_cli_blocks_moved_exponent_even_after_manual_decision(self):
         self.check_script_gate("Length: 10<sup>3</sup> cm.", "Chiều dài: 10<sup></sup>3 cm.",
                                "Chiều dài: 10<sup>3</sup> cm.")

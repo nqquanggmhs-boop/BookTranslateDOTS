@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 import re
+import unicodedata
 
 from . import __version__, study
-from .guardrails import INLINE, Rules, _NAMES, _numbers, check_text, inline_tags, parse_rules
+from .guardrails import (INLINE, Rules, _NAMES, _UNITS, _WORDS, _numbers, check_terms,
+                         check_text, inline_tags, parse_rules)
 from .intake import load_source
 from .storage import (decode, digest, encode, fields, filename, fingerprint,
                       identifier, no_links, plain, read, require, version)
@@ -21,14 +23,46 @@ _PAGE_ONLY = re.compile(r"(?:(?:page|p\.|trang|tr\.)\s*)?\d{1,7}(?:\s*(?:/|of)\s
 WIRE_VERSION = "booktranslate:" + __version__
 
 
-def _script_view(text: str) -> tuple[list, str]:
-    """Keep positional numeric evidence for each ordered sup/sub region.
-
-    Call only on balanced matching tags. Remove emphasis first: it can
-    legitimately split a number. Never modify the source or response.
-    """
-    text = INLINE.sub(lambda m: m[0] if m[0] in SCRIPT_TAGS else "", text)
+def _script_parts(text: str) -> list[str]:
+    # Only after checking balanced matching tags. Emphasis can split a number.
+    # Split first so removing emphasis cannot synthesize extra script tags.
     parts = re.split(r"(</?su[bp]>)", text)
+    return [part if i % 2 else INLINE.sub("", part) for i, part in enumerate(parts)]
+
+
+_NOT_PROSE = {word.casefold() for phrase in (*_UNITS, *_WORDS) for word in phrase.split()}
+_NOT_PROSE.update({"to", "đến", "tới", "per", "minimum", "maximum"})
+
+
+def _prose_edge(value, *, left):
+    value = unicodedata.normalize("NFKC", value)
+    match = (re.search(r"(?:^|\s)([^\W\d_]{2,})\Z", value) if left else
+             re.match(r"\s+([^\W\d_]{2,})(?=[\s,.;:]|\Z)", value))
+    return bool(match and match[1].isalpha() and not match[1].isupper()
+                and match[1].casefold() not in _NOT_PROSE)
+
+
+def _citation_slots(en, vi):
+    """A paired prose stop can look like a leading decimal when tags disappear."""
+    slots = set()
+    depth = 0
+    for i in range(2, len(en) - 2, 2):
+        depth += -1 if en[i - 1].startswith("</") else 1
+        if (depth != 1 or en[i - 1] != "<sup>" or en[i + 1] != "</sup>"
+                or en[i] != vi[i] or not re.fullmatch(r"[1-9][0-9]{0,3}", en[i])):
+            continue
+        if not (en[i - 2].endswith(".") and _prose_edge(en[i - 2][:-1], left=True)
+                and _prose_edge(vi[i - 2], left=True)):
+            continue
+        if ((i + 2 == len(en) - 1 and not en[i + 2] and not vi[i + 2])
+                or (_prose_edge(en[i + 2], left=False) and _prose_edge(vi[i + 2], left=False))):
+            slots.add(i)
+    return slots
+
+
+def _script_view(text: str | list[str], citations=frozenset()) -> tuple[list, str]:
+    """Keep positional numeric evidence for each ordered sup/sub region."""
+    parts = _script_parts(text) if isinstance(text, str) else text
     profile, view = [], []
     depth, active = 0, False
     for i in range(0, len(parts), 2):
@@ -55,7 +89,11 @@ def _script_view(text: str) -> tuple[list, str]:
         # Don't fuse adjacent digits. Retain unit powers in rates (cm^2/s)
         # and other unit names that span a subscript boundary.
         previous = parts[i - 2].rstrip() if i else ""
-        if i and parts[i - 1] == "<sup>" and SCRIPT_UNIT.search(previous) and (
+        if i in citations:
+            # Bound the unchanged note ID in the numeric view only, after
+            # checking its actual digits, script position and signs above.
+            region = "[" + region + "]"
+        elif i and parts[i - 1] == "<sup>" and SCRIPT_UNIT.search(previous) and (
                 power := re.fullmatch(r"([+−-]?)\s*(\d+)", region.strip())):
             view[-1] = view[-1].rstrip()
             region = "^" + power[1] + power[2]
@@ -81,12 +119,21 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
         error("split", "Wrong number of split markers or empty fragment.")
     original, good_original = inline_tags(source)
     translated, good_translation = inline_tags(vi)
-    numeric_text = None
+    numeric_text = boundary_text = None
     if original != translated or not good_original or not good_translation:
         error("inline_tags", "Restore balanced inline tags and their original order.")
     elif any(tag in SCRIPT_TAGS for tag in original):
-        before, en_view = _script_view(source)
-        after, vi_view = _script_view(vi)
+        en_parts, vi_parts = _script_parts(source), _script_parts(vi)
+        citations = _citation_slots(en_parts, vi_parts) if unit["kind"] == "paragraph" else set()
+        if citations:
+            problems.append({"severity": "warning", "code": "citation_boundary",
+                             "message": f"Check note placement and punctuation ({len(citations)})."})
+            # A terminal word must not escape a literal trap by joining its
+            # note ID. Check this boundary in addition to the raw glossary.
+            boundary_text = "".join((" " if i in citations else "") + vi_parts[i]
+                                    for i in range(0, len(vi_parts), 2)).replace(SPLIT, " ")
+        before, en_view = _script_view(en_parts, citations)
+        after, vi_view = _script_view(vi_parts, citations)
         if before != after:
             error("numeric_script", "Restore numbers and signs in their original sup/sub regions.")
         if before or after:
@@ -95,6 +142,10 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
     clean_vi = INLINE.sub("", vi.replace(SPLIT, " ")).strip()
     require(clean_en and clean_vi, "segment without usable text")
     problems.extend(check_text(clean_en, clean_vi, rules, numeric_text=numeric_text))
+    if boundary_text is not None:
+        for finding in check_terms(boundary_text, rules):
+            if finding not in problems:
+                problems.append(finding)
     if clean_en.casefold() == clean_vi.casefold() and re.search("[a-zA-Z]", clean_en):
         problems.append({"severity": "warning", "code": "unchanged",
                          "message": "Confirm intentional retention of source text."})

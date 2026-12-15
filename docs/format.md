@@ -96,6 +96,8 @@ Khi trích nội dung **có chữ số** làm chứng cứ, đáp án đúng c�
 
 Với `<sup>` hoặc `<sub>` chứa số, giữ cơ số, dấu và từng chữ số trong đúng vùng. Ví dụ `10<sup>3</sup> cm` không được biến thành `10<sup></sup>3 cm` hoặc `1<sup>03</sup> cm`. Dấu sau chữ số cũng thuộc chỉ số: `X<sup>2+</sup>` không được biến thành `X<sup>2</sup>+`. Không đặt `||SPLIT||` giữa cơ số và chỉ số, hay trong chỉ số. Khi phát hiện thay đổi này, `check` báo lỗi `numeric_script` và `release` không xuất. Đổi dấu thập phân từ chấm sang phẩy hoặc dùng dấu trừ Unicode tương đương vẫn được phép. Kiểm tra không viết lại thẻ hoặc dữ liệu gốc.
 
+Trong `paragraph`, `Paper.<sup>7</sup>` và `Giấy<sup>7</sup>` có thể là cùng một số trích dẫn. Khi hai bên giữ đúng chuỗi 1–4 chữ số nguyên dương không có số 0 đầu, sau từ văn xuôi, trước từ văn xuôi khác hoặc cùng ở cuối đoạn, `check` tách số này khỏi dấu chấm trong phép so số. Không áp dụng với từ chỉ đơn vị hoặc giới hạn đã nhận diện, chữ đơn, cụm số, chỉ số lồng hay bảng. Cảnh báo `citation_boundary` bắt buộc kiểm tra từng vị trí và dấu câu với bản gốc. Không tự xác nhận đó là trích dẫn. Giữ nguyên dữ liệu, đối chiếu bẫy thuật ngữ cả khi tách số và khi không tách.
+
 Đổi thứ tự các lượng không gắn với chỉ số trong cùng vùng vẫn có thể báo `number_order`. Số liền nhau, chẳng hạn cơ số và số mũ, có thể báo `numeric_ambiguous` dù các chỉ số khớp; hãy đối chiếu công thức trước khi xác nhận. Đây không phải bộ giải toán, không xác định được biến hoặc nhãn đúng theo ngữ cảnh. Kiểm tra trên áp dụng cho bản dịch. Phần 4 mô tả quy tắc riêng khi trích dẫn học liệu.
 
 ## 4. Học liệu và truy nguồn
