@@ -56,6 +56,28 @@ python -m booktranslate verify ../release-01
 
 **Không dùng `review.json` cũ sau khi sửa nội dung.** Lệnh xuất chạy lại QA và kiểm dấu vân tay của nguồn, quy tắc, bản dịch, ảnh, học liệu và các phát hiện. Đổi một trong các thành phần này phải duyệt lại. Đây là xác nhận cục bộ, không phải chữ ký số hay xác thực danh tính.
 
+## Lưu và tiếp tục bản dịch dở
+
+Để biết đoạn tiếp theo cần dịch, chạy:
+
+```sh
+python -m booktranslate progress ../local-book/project.json
+python -m booktranslate checkpoint ../local-book/project.json --out ../save-01
+```
+
+- `progress` chỉ đọc nguồn và gói dịch. Xem `total`, `filled`, `pending`, `next_uid` chung và từng chương, theo thứ tự nguồn. Chỉ `vi: ""` là chưa điền. Mục tham khảo điền sẵn tính vào `filled`. Hết ô trống (`needs_check`) **chưa** có nghĩa là dịch đúng hay đã duyệt. Dùng ID không chứa thông tin riêng vì kết quả hiển thị mã chương và đoạn.
+- `checkpoint` cần thêm bộ quy tắc hợp lệ. Lệnh ghi vào **thư mục mới**, trả `checkpoint_sha256`. Giữ mã này tách khỏi thư mục lưu. Bên trong có `draft.json` chứa nguyên văn gói song ngữ và `checkpoint.json` chứa dấu vân tay. Giữ cả hai ngoài Git. Đây không phải bản sao đầy đủ của dự án: phải giữ riêng nguồn, hình, cấu hình, quy tắc và học liệu.
+- Nếu bản dịch đang có vẫn tốt, cứ sửa tiếp các ô trống. **Không xoá bản hiện tại để thử khôi phục.** Chỉ khi tệp dịch đã mất, thay `SHA_DA_LUU` bằng mã đã lưu độc lập rồi chạy:
+
+```sh
+python -m booktranslate resume ../local-book/project.json --from ../save-01 --expected SHA_DA_LUU
+python -m booktranslate progress ../local-book/project.json
+```
+
+`resume` không trộn hai bản. Tệp giống hệt → `unchanged`, không viết lại bản dịch. Tệp khác, đổi nguồn/hình, quy tắc, cấu hình, gói không đúng UID/thứ tự hoặc sai mã → dừng, không ghi đè. Bản khôi phục giữ nguyên từng byte. Sau `restored`, giữ cả tệp ẩn `.medloom-review-<tên tệp dịch>` cạnh dự án: nó mở một vòng duyệt mới, không lưu phê duyệt. Nếu tiến trình bị ngắt, chạy lại cùng lệnh với đúng mã: nếu đã tạo tệp dịch nhưng chưa dọn liên kết tạm, lệnh chỉ gỡ liên kết thuộc đúng vòng khôi phục và gói có nội dung trùng từng byte. Mọi liên kết cứng khác đều bị từ chối. Khi dịch đủ, chạy lại **`check` rồi duyệt chuyên môn**; quyết định trước khôi phục không còn hợp lệ, kể cả khi nội dung trùng khớp. Nội dung không đổi vẫn có dấu vân tay duyệt và biên nhận mới.
+
+Chỉ chạy ở thư mục cục bộ riêng, không có người hay ứng dụng khác đang ghi. Cần hệ thống tệp hỗ trợ liên kết cứng khi khôi phục (ví dụ NTFS); không dùng ổ mạng. Không sửa/xóa mã vòng: đây là chốt tránh nhầm trên máy tin cậy, không chống người có quyền sửa tệp. Không tự dịch, kiểm chứng y khoa hay đồng bộ.
+
 ## Kiểm thử và phạm vi
 
 ```sh
