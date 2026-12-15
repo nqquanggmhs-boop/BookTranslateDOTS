@@ -88,3 +88,40 @@ Kiểm mẫu giấy trung tính: `python -B -m unittest tests.test_table_proofs 
 Các phép thử dựng PDF cần ReportLab, pypdf và DejaVu Serif tại đường dẫn
 Linux trong tệp thử. Kiểm tra điểm ảnh sát biên cần thêm Poppler và Pillow;
 chế độ `-S` chỉ kiểm các cổng không phụ thuộc thư viện ngoài.
+
+### 4. Chọn chế độ kiểm chữ nghiêng và chỉ số trong vùng bảng
+
+Dùng khi bảng có chữ nghiêng, ký hiệu chú thích hoặc chỉ số. Chỉ dùng PDF
+nguồn và TTF tin cậy **ngoài Git**. Ngoài các tham số ở trên, cần pypdfium2
+(đã thử với 5.13.0), Pillow và một cặp phông thường/nghiêng có đủ ký tự. Ví dụ
+đặt `--font` trong `$src` thành `DejaVuSans.ttf`, rồi chạy:
+
+```powershell
+$extra = @('--source-pdf','source.pdf','--source-sha256',(Read-Host 'SHA-256 nguồn đã đối chiếu'),'--italic','DejaVuSans-Oblique.ttf')
+python -m booktranslate.table_proofs @src @extra --out work/inline-form
+# Kiểm độc lập như bước 2, lưu phiếu riêng. Chỉ chạy tiếp khi đã có băm từ người kiểm.
+$pin = Read-Host 'SHA-256 phiếu kiểm nội dòng'
+python -m booktranslate.table_proofs @src @extra --review inline-reviewed.json --expected $pin --out work/inline-pair
+```
+
+- Phiếu `inline_table_region_only` ghim PDF gốc, phông thường và nghiêng.
+  Lớp chữ trích từ **từng ô**, tên và chú thích phải khớp nguồn đã đo sau khi
+  chuẩn hóa NFC và bỏ khoảng trắng. Kiểm thủ công cả hình, khoảng trắng, vị trí
+  dấu, liên hệ chú thích và nội dung nằm ngoài vùng bảng; lớp chữ không chứng
+  minh được hình ảnh hoặc ngữ nghĩa.
+- Chỉ nhận chữ thường, `<i>`, `<sup>`, `<sub>` không lồng, không thuộc tính.
+  Ví dụ: `<i>Giấy</i> xanh<sup>a</sup>`. Không thực thi HTML. Nội dung chỉ số
+  phải giữ nguyên. Mốc chú thích trên dòng (một chữ ASCII, `*`, `†`, `‡`)
+  giữ nguyên ký hiệu và ranh giới số, dấu, đơn vị ở hai phía. Ví dụ
+  `5 cm<sup>a</sup>` không thể đổi thành `5 mm<sup>a</sup>` hoặc bỏ đơn vị.
+  Chỉ số khoa học hỗ trợ chữ số và dấu, phải gắn với cơ số; văn phạm mơ hồ
+  cần kiểm riêng. Ô chỉ có `✓` khác ô trống được đo. Không thay dấu thiếu bằng
+  ô trống, chữ x hay ký tự tương tự. Chỉ số dùng 70% cỡ chữ, tối thiểu 5 pt.
+- Cả hai PDF đều được đọc lại bằng PDFium để kiểm chữ, mặt phông, cỡ, hướng,
+  đường cơ sở, vùng nét và điểm ảnh từng đoạn chữ. Khổ trang tối đa 1.440 pt
+  mỗi chiều. Thiếu ký tự, không khớp lớp chữ, tràn, nét chồng hoặc **bất kỳ
+  chú thích PDF/liên kết nào trên trang nguồn** đều dừng, không xuất cặp PDF.
+  Không xóa liên kết để vượt kiểm tra. Cần quy trình đo và duyệt đích riêng.
+- Đây vẫn là **vùng bảng** cần kiểm bằng mắt. Không ghép trang, không thêm
+  đoạn văn giả khi trang chỉ có bảng; không thay phiếu chứng nhận cuối.
+  Kiểm mẫu trung tính: `python -B -m unittest tests.test_table_inline -v`.

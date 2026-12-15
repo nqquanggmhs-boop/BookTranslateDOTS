@@ -64,6 +64,8 @@ def _spans(entries, height, width, axis):
 def _content(uid, text, vi, rules):
     plain(text, "source table text")
     plain(vi, "translated table text")
+    if "✓" in text or "✓" in vi:
+        require(text == vi, f"{uid}: checkmark must be preserved verbatim")
     checks = _qa(dict(kind="table_cell", text=text), vi, rules)
     require(not any(x["severity"] == "error" or x["code"] == "number_order" for x in checks),
             f"{uid}: check translation, tags, numbers and glossary")
