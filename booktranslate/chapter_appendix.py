@@ -69,15 +69,70 @@ def _write(inputs, outline, title, subject):
     return buf.getvalue()
 
 
+def _local_outline(result, expected):
+    """Check the exact writer structure, not pypdf's normalized destinations."""
+    from pypdf.generic import (ArrayObject, DictionaryObject, IndirectObject, NameObject,
+                               NumberObject, TextStringObject)
+
+    def ref(mapping, key):
+        obj = mapping.raw_get(key)
+        require(type(obj) is IndirectObject, "expected a local outline object reference")
+        return obj
+
+    def mark(obj):
+        key = (obj.idnum, obj.generation)
+        require(key not in used, "repeated or cyclic outline reference")
+        used.add(key)
+
+    used = set()
+    root_ref = ref(result.root_object, "/Outlines")
+    mark(root_ref)
+    root = root_ref.get_object()
+    require(type(root) is DictionaryObject and root.keys() == {"/Count", "/First", "/Last"} and
+            type(root.raw_get("/Count")) is NumberObject and root["/Count"] == len(expected) > 0,
+            "unexpected outline root")
+    node = ref(root, "/First")
+    last = ref(root, "/Last")
+    previous = None
+    for index, (title, page) in enumerate(expected):
+        mark(node)
+        leaf = node.get_object()
+        keys = {"/A", "/Title", "/Parent", "/Count"}
+        if previous is not None:
+            keys.add("/Prev")
+        more = index + 1 < len(expected)
+        if more:
+            keys.add("/Next")
+        require(type(leaf) is DictionaryObject and leaf.keys() == keys and
+                ref(leaf, "/Parent") == root_ref and
+                type(leaf.raw_get("/Count")) is NumberObject and leaf["/Count"] == 0 and
+                type(leaf.raw_get("/Title")) is TextStringObject and leaf["/Title"] == title and
+                (previous is None or ref(leaf, "/Prev") == previous) and
+                (more or node == last), "unexpected outline item")
+        action_ref = ref(leaf, "/A")
+        mark(action_ref)
+        action = action_ref.get_object()
+        require(type(action) is DictionaryObject and action.keys() == {"/S", "/D"} and
+                type(action.raw_get("/S")) is NameObject and action["/S"] == "/GoTo",
+                "unexpected outline action")
+        destination = action.raw_get("/D")
+        require(type(destination) is ArrayObject and len(destination) == 2 and
+                type(destination[0]) is IndirectObject and
+                destination[0] == result.pages[page].indirect_reference and
+                type(destination[1]) is NameObject and destination[1] == "/Fit",
+                "wrong outline page destination")
+        if more:
+            previous, node = node, ref(leaf, "/Next")
+
+
 def _reopen(raw, inputs, count, outline, title, subject):
     from pypdfium2 import PdfDocument
 
     require(0 < len(raw) <= _LIMIT, "composite proof exceeds byte budget")
     result = _parse(raw, count, output=True)
-    require(result.metadata.title == title and result.metadata.subject == subject and
-            all(not isinstance(item, list) for item in result.outline) and
-            [(item.title, result.get_destination_page_number(item)) for item in result.outline]
-            == outline, "composite label or local outline differs")
+    require(result.metadata.title == title and result.metadata.subject == subject,
+            "composite label differs")
+    _local_outline(result, outline)
     with PdfDocument(raw) as output:
         require(len(output) == count, "rendered composite page count differs")
         offset = 0
