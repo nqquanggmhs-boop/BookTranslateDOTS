@@ -2,6 +2,10 @@
 
 ## Chưa phát hành
 
+### Tính năng
+
+- #6: Đếm tiến độ dịch theo chương, lưu gói song ngữ ngoại tuyến và khôi phục khi mất tệp dịch. Khóa SHA-256, không ghi đè bản khác hay dùng lại phê duyệt. Không đổi gói dịch v1. [Hướng dẫn](README.md#lưu-và-tiếp-tục-bản-dịch-dở).
+
 ### Sửa lỗi
 
 - #5 (phần học liệu): Tránh cắt sai giới hạn số khi câu có thẻ hoặc dấu tiếng Việt tách rời; giữ trọn số thập phân, phân số, chỉ số và số mũ trong MCQ, flashcard và cloze. Không thay chuỗi bằng chứng gốc hoặc schema v1.

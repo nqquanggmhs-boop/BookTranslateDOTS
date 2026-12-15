@@ -11,7 +11,7 @@ from . import __version__, study
 from .guardrails import INLINE, Rules, _NAMES, _numbers, check_text, inline_tags, parse_rules
 from .intake import load_source
 from .storage import (decode, digest, encode, fields, filename, fingerprint,
-                      identifier, plain, read, require, version)
+                      identifier, no_links, plain, read, require, version)
 
 SPLIT = "||SPLIT||"
 SCRIPT_TAGS = {"<sup>", "</sup>", "<sub>", "</sub>"}
@@ -181,7 +181,7 @@ def prepare(path: Path) -> dict[str, bytes]:
             "segments.json": encode(source.records), **source.assets}
 
 
-def _translations(raw: bytes, source: Source) -> dict[str, str]:
+def _translations(raw: bytes, source: Source, *, allow_pending: bool = False) -> dict[str, str]:
     data = decode(raw)
     fields(data, "schema source_fingerprint units")
     version(data)
@@ -196,7 +196,8 @@ def _translations(raw: bytes, source: Source) -> dict[str, str]:
         key = record["id"]
         require(result["uid"] == key and result["source_sha256"] == record["source_sha256"]
                 and result["en"] == record["text"], f"{key}: stale or reordered unit")
-        translated[key] = plain(result["vi"], f"{key} translation")
+        vi = result["vi"]
+        translated[key] = "" if allow_pending and vi == "" else plain(vi, f"{key} translation")
     return translated
 
 
@@ -232,16 +233,36 @@ class Assessment:
                 "acknowledge every warning exactly once")
 
 
-def assess(path: Path) -> Assessment:
-    source = load_project(path)
-    root, cfg = path.parent, source.project
+def review_marker(packet: Path) -> tuple[Path, str | None]:
+    """Reserve a per-packet approval round, without altering v1 packets or previous reviews."""
+    marker = packet.with_name(".medloom-review-" + packet.name)
+    no_links(marker)
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        return marker, None
+    token = read(marker, 96)
+    require(re.fullmatch(rb"medloom-review-v1:[0-9a-f]{64}", token),
+            "invalid local review round")
+    return marker, digest(token)
+
+
+def load_rules(root: Path, cfg: dict) -> tuple[Rules, str]:
     rules_path = root / cfg["rules"]
     glossary = read(rules_path)
     decode(glossary)  # validates finite numbers, Unicode and duplicate keys
     rules = parse_rules(glossary)
     require(cfg.get("expected_rule_groups", rules.group_count) == rules.group_count,
             "rule group count mismatch")
-    responses = read(root / cfg["translations"])
+    return rules, digest(glossary)
+
+
+def assess(path: Path) -> Assessment:
+    source = load_project(path)
+    root, cfg = path.parent, source.project
+    rules, rules_sha = load_rules(root, cfg)
+    packet = root / cfg["translations"]
+    responses = read(packet)
     targets = _translations(responses, source)
     segments, issues = [], []
     markers = source.pdf_page_markers()
@@ -270,8 +291,11 @@ def assess(path: Path) -> Assessment:
         require(issue["severity"] in ("warning", "error"), "unrecognized QA severity")
         issue["finding_id"] = f"F{n:05d}"
     inputs = {"pipeline": WIRE_VERSION, "project": fingerprint(cfg),
-              "source": source.fingerprint, "rules": digest(glossary),
+              "source": source.fingerprint, "rules": rules_sha,
               "translations": digest(responses), "study": digest(drafts) if drafts else None}
+    _, review_round = review_marker(packet)
+    if review_round is not None:
+        inputs["review_round"] = review_round
     report = {
         "schema": 1, "book": cfg["book"], "inputs": inputs,
         "fingerprint": fingerprint([inputs, segments, items, issues]),

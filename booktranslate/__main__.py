@@ -8,6 +8,7 @@ import sys
 
 from . import __version__
 from .adapters import initialize
+from .checkpoint import checkpoint, progress, resume
 from .export import proof_files, release_files, verify
 from .pipeline import assess, prepare
 from .storage import decode, digest, publish, read, write_files
@@ -20,15 +21,21 @@ def parser() -> argparse.ArgumentParser:
     for name, help_text in [
         ("init", "convert one Luka Markdown, GMHS batch or text PDF to a local project"),
         ("prepare", "write a translation packet from project sources"),
+        ("progress", "count filled and pending units by chapter without writing"),
+        ("checkpoint", "save a private translation draft in a fresh directory"),
+        ("resume", "restore a missing draft from a pinned checkpoint"),
         ("check", "write a bilingual proof, QA report and pending review"),
         ("release", "recheck and export only an approved snapshot"),
         ("verify", "verify release inventory and hashes"),
     ]:
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("path", type=Path, help="input file, project.json, or release directory")
-        if name != "verify":
+        if name not in ("verify", "progress", "resume"):
             sub.add_argument("--out", type=Path, required=True, help="fresh output directory")
-        else:
+        elif name == "resume":
+            sub.add_argument("--from", dest="snapshot", type=Path, required=True)
+            sub.add_argument("--expected", required=True, help="trusted SHA256 of checkpoint.json")
+        elif name == "verify":
             sub.add_argument("--expected", help="trusted SHA256 of receipt.json")
         if name == "init":
             sub.add_argument("--format", required=True, choices=["luka", "gmhs", "pdf"])
@@ -55,6 +62,12 @@ def main(argv: list[str] | None = None) -> int:
                 result.update(pdf_page_marker_only=markers)
         elif args.cmd == "verify":
             result.update(status="verified", receipt_sha256=verify(args.path, args.expected))
+        elif args.cmd == "progress":
+            result.update(progress(args.path))
+        elif args.cmd == "checkpoint":
+            result.update(checkpoint(args.path, args.out))
+        elif args.cmd == "resume":
+            result.update(resume(args.path, args.snapshot, args.expected))
         elif args.cmd == "prepare":
             packet = prepare(args.path)
             with publish(args.out) as temp:
@@ -77,7 +90,10 @@ def main(argv: list[str] | None = None) -> int:
                 if args.cmd == "release":
                     verify(temp, result["receipt_sha256"])
     except (ValueError, OSError, RecursionError, OverflowError) as exc:
-        print(f"booktranslate: {exc}", file=sys.stderr)
+        if args.cmd in ("progress", "checkpoint", "resume") and isinstance(exc, OSError):
+            print("booktranslate: local I/O error; check paths and permissions", file=sys.stderr)
+        else:
+            print(f"booktranslate: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True))
     return code
