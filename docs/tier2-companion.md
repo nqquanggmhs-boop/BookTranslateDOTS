@@ -1,0 +1,65 @@
+# Khi hình Tier 2 không còn chỗ cho khóa dịch
+
+Đây là **bản kiểm một hình**, không phải bản dịch toàn trang. Không sửa, sao chép
+hay chèn trang vào PDF gốc. Người đọc mở PDF gốc cạnh trang đối chiếu riêng.
+Đừng đánh dấu trang gốc đã Việt hóa, đừng đổi Tier 1 thành Tier 2 vì chật chỗ.
+
+## Chuẩn bị
+
+Làm trong thư mục riêng ngoài Git, chỉ dùng PDF tin cậy. Theo bước chuẩn bị của
+[khóa song ngữ](tier2-key.md) với đúng PNG đo được, hai tệp thuật ngữ và phông
+TTF đủ dấu. Nếu trang có liên kết, xem [kiểm vùng trích](source-crop.md).
+Chỉ chấp nhận Link đơn giản **ngoài hình và chú thích**. Công cụ không mở URL,
+không đưa đích liên kết sang hai PDF mới, cũng không thẩm định độ an toàn
+của toàn bộ tài liệu.
+
+Người kiểm nguồn đếm và đối chiếu nhãn theo thứ tự trong hình. Dùng hai tệp
+`scope.json` và `key.json` như hướng dẫn trên, với các khác biệt sau:
+
+- Bỏ cả `key_bbox` và `checked_key_space`. Sau khi đo và xác nhận không có
+  chỗ an toàn, ghi `checked_no_key_space: true`, nêu căn cứ trong `reason`.
+  Không tự tạo một hộp trống. Chỉ dùng cho hình thực sự không tách được.
+- Ngoài các vai trò cũ, cho phép `title`, `key`, `statement` cho tiêu đề,
+  chú giải và phát biểu **đã có trên hình**. Mỗi mục cần ID, khung, nguyên văn
+  và bản dịch tương ứng. Không thêm diễn giải mới. Chú thích hình lấy từ lô
+  nhập; không điền lặp lại trong danh sách. Đây không phải OCR: công cụ không
+  thể phát hiện nhãn mà cả người dịch và người kiểm nguồn cùng bỏ sót.
+
+## Dựng và kiểm
+
+```sh
+python -B -m booktranslate.tier2_companion paper/project.json \
+  --source-pdf input.pdf --scope scope.json --expected "$SOURCE_PIN" \
+  --key key.json --font normal.ttf --out preview
+```
+
+- `original-reference.json` định vị tệp gốc, trang PDF, trang in, đối tượng
+  trang và vùng hình. SHA-256 của PDF ràng buộc mọi byte kể cả các liên kết.
+  `page_contents_sha256` băm nội dung trang đã giải nén; `page_sha256` và
+  `figure_sha256` lần lượt băm bộ trường định vị trang và vùng hình.
+- `companion.pdf` đặt EN và VI thành hai cột; mỗi cặp giữ cùng trang. Mở đúng
+  trang gốc theo số và mã đối chiếu, không cần nhấp vào liên kết.
+  `reflow.pdf` đặt hình giữ nguyên điểm ảnh ở trang đầu, các cặp chữ ở trang
+  tiếp theo. Cả hai PDF có SHA tệp gốc, trang và mã hình trong Subject.
+  Công cụ đọc lại lớp chữ và kiểm tra điểm mực ở số/dấu; nếu mất dấu do
+  clipping hoặc chế độ chữ ẩn thì dừng. Chia lô nếu chú giải vượt 32 trang.
+- Hai người kiểm **khác nhau**, không phải người dịch hay người kiểm nguồn,
+  đối chiếu cả ba bản: `original` là **chính PDF nguồn**, `companion` là khóa
+  rời, `reflow` là bản dàn lại. Kiểm chính xác cả cảnh báo, nhãn, dấu,
+  số, đơn vị, nghĩa và bố cục ở 300 DPI trở lên. Với mục `plate:` trong
+  `companion`, kiểm mã tham chiếu đúng hình. Điền tên và từng xác nhận vào
+  bản sao của `content.json` và `appearance.json`. Không ký nếu còn vấn đề.
+  Giữ mã SHA-256 của từng tệp đã kiểm qua kênh riêng.
+
+```sh
+python -B -m booktranslate.tier2_companion paper/project.json \
+  --source-pdf input.pdf --scope scope.json --expected "$SOURCE_PIN" \
+  --key key.json --font normal.ttf --out evidence --proofs preview \
+  --content checked-content.json --content-pin "$CONTENT_PIN" \
+  --appearance checked-appearance.json --appearance-pin "$APPEARANCE_PIN"
+```
+
+Lần hai dựng lại bằng cùng môi trường, đối chiếu tệp định vị, biên nhận kiểm
+và từng byte của hai PDF. `evidence/companion-receipt.json` chỉ ghi nhận
+bằng chứng kỹ thuật, không xác thực danh tính, không thay duyệt chuyên môn,
+không mở khóa `release`, không chứng nhận chương hay trang đã dịch.

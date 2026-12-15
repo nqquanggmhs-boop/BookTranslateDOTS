@@ -22,12 +22,12 @@ _COMMON = "independent source_and_printed_pages signs_and_values units_and_power
 _LIMIT = 256 * 1024 * 1024
 
 
-def _form(scope, role):
+def _form(scope, role, *, modes=_MODES):
     """Blank fields only. A completed form must arrive from outside the pipeline."""
     checks = dict.fromkeys((_COMMON + " " + _ROLES[role]).split(), False)
     for page in scope["pages"]:
         checks[f'source:{page["source_page"]}'] = False
-        for mode in _MODES:
+        for mode in modes:
             for item in page["items"]:
                 checks[f'{mode}:page:{item[mode]}'] = False
                 checks[f'{mode}:item:{item["id"]}'] = False
@@ -42,14 +42,14 @@ def _named(name):
     return identity
 
 
-def _attest(scope, reviews):
+def _attest(scope, reviews, *, modes=_MODES):
     require(reviews.keys() == _ROLES.keys(), "need both technical reviewers")
     seen = {_named(scope["prepared_by"])}
     evidence = {}
     for role in _ROLES:
         path, pin = reviews[role]
         signed = _pinned(path, pin)
-        candidate = _form(scope, role)
+        candidate = _form(scope, role, modes=modes)
         fields(signed, " ".join(candidate))
         for field in ("schema", "scope", "role", "unresolved"):
             # Python equality would otherwise allow 1 == True and 1 == 1.0.

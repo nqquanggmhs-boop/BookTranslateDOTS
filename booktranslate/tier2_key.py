@@ -5,6 +5,7 @@ Region evidence only. No Tier 1 fallback, redaction, project edits or book expor
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 import re
@@ -88,7 +89,7 @@ def _check(row, rules):
     return [dict(id=uid, **f) for f in findings]
 
 
-def _align(cap, labels, translations, art, taken, rules):
+def _align(cap, labels, translations, art, taken, rules, *, roles=_ROLES):
     require(isinstance(labels, list) and 1 <= len(labels) <= 512 and
             isinstance(translations, list) and len(labels) == len(translations),
             "require a complete, ordered bilingual inventory")
@@ -98,7 +99,7 @@ def _align(cap, labels, translations, art, taken, rules):
         fields(source, "id role text_en bbox")
         fields(target, "id text_en text_vi")
         uid = identifier(source["id"])
-        require(uid not in taken and source["role"] in _ROLES and uid == target["id"] and
+        require(uid not in taken and source["role"] in roles and uid == target["id"] and
                 source["text_en"] == target["text_en"], "duplicate, stale or reordered label")
         taken.add(uid)
         # Overlaps are allowed here because nothing paints over the source plate.
@@ -139,14 +140,20 @@ def _readback(data, pin, size, box, image, lines):
     require(len(doc.pages) == 1 and doc.metadata.subject == pin, "wrong figure proof")
     page = doc.pages[0]
     require(not page.rotation and _near(page.mediabox, [0, 0, *size]), "wrong proof size")
+    _readback_page(page, size, box, image, lines)
+
+
+def _readback_page(page, size, box, image, lines):
     geometry = {"figures": {"plate": {"bbox": box}}, "size": size}
     # Both layouts pass their exact, already planned page rectangle.
-    _check_placement(page, geometry, [{"id": "plate"}], "original", 1, None)
+    plates = [] if image is None else [{"id": "plate"}]
+    _check_placement(page, geometry, plates, "original", 1, None)
     images = list(page.images)
-    require(len(images) == 1, "wrong image count")
-    actual = images[0].image
-    require(actual.mode == "RGB" and actual.size == image.size
-            and actual.tobytes() == image.tobytes(), "changed source pixels")
+    require(len(images) == len(plates), "wrong image count")
+    if image is not None:
+        actual = images[0].image
+        require(actual.mode == "RGB" and actual.size == image.size
+                and actual.tobytes() == image.tobytes(), "changed source pixels")
     pending = iter(lines)
 
     def check(text, cm, tm, _face, points):
@@ -202,15 +209,28 @@ def _same_crop(measured, claimed):
                        bbox_pt=measured["bbox_pt"])) == encode(measured)
 
 
-def build(project, source_pdf, scope, expected, key, font, out, review=None, review_pin=None):
-    """Regenerate before comparing an independently pinned appearance review."""
-    from PIL import Image
+@dataclass(frozen=True)
+class _Inputs:
+    src: dict
+    key: dict
+    cap: dict
+    page: dict
+    tables: dict
+    raw: bytes
+    png: bytes
+    rows: list
+    fonts: dict
+    facts: dict
+    people: set
 
-    require((review is None) == (review_pin is None), "supply review and SHA together")
+
+def _inputs(project, source_pdf, scope, expected, key, font, *, companion=False):
+    """Shared classification, measured pixels, glossary and label inventory."""
     src = _pinned(scope, expected)
-    fields(src, "schema figure tier policy reason crop key_bbox labels prepared_by reviewer "
+    space = "checked_no_key_space" if companion else "key_bbox checked_key_space"
+    fields(src, f"schema figure tier policy reason crop {space} labels prepared_by reviewer "
            "observed_labels unresolved "
-           "checked_inseparable checked_inventory checked_glossary checked_key_space "
+           "checked_inseparable checked_inventory checked_glossary "
            "assessment_sha256 glossary_sha256 key_sha256")
     version(src)
     plain(src["reason"], "source reason", 500)
@@ -238,7 +258,8 @@ def build(project, source_pdf, scope, expected, key, font, out, review=None, rev
             "missing or stale glossary")
     crop = src["crop"]
     require(isinstance(crop, dict), "missing crop receipt")
-    png, measured = capture(read(source_pdf, 256*1024*1024), crop.get("source_pdf_sha256"),
+    raw = read(source_pdf, 256*1024*1024)
+    png, measured = capture(raw, crop.get("source_pdf_sha256"),
                             cap["page"], art, crop.get("dpi"), allow_outside_links="outside_links" in crop)
     require(_same_crop(measured, crop) and _near(measured["page_size_pt"], page["size"])
             and png == run.source.assets[cap["asset"]], "wrong receipt or changed source plate")
@@ -246,8 +267,9 @@ def build(project, source_pdf, scope, expected, key, font, out, review=None, rev
     fields(target, "schema figure labels")
     version(target)
     require(target["figure"] == uid, "key belongs to another figure")
+    roles = _ROLES + ("title", "key", "statement") if companion else _ROLES
     rows, warnings = _align(cap, src["labels"], target["labels"],
-                            art, {r["id"] for r in run.segments}, rules)
+                            art, {r["id"] for r in run.segments}, rules, roles=roles)
     known = {w["code"] for w in warnings if w["id"] == uid}
     warnings.extend(f for f in run.report["findings"] if f.get("id") == uid and f["code"] not in known)
     ttf = read(font, 16*1024*1024)
@@ -259,15 +281,27 @@ def build(project, source_pdf, scope, expected, key, font, out, review=None, rev
                  key_sha256=src["key_sha256"], glossary_sha256=src["glossary_sha256"],
                  rules_sha256=rules_sha, font_sha256=digest(ttf), warnings=warnings,
                  label_ids=[r["id"] for r in rows[1:]])
+    return _Inputs(src, target, cap, page, side["tables"], raw, png, rows, names, facts, people)
+
+
+def build(project, source_pdf, scope, expected, key, font, out, review=None, review_pin=None):
+    """Regenerate before comparing an independently pinned appearance review."""
+    from PIL import Image
+
+    require((review is None) == (review_pin is None), "supply review and SHA together")
+    state = _inputs(project, source_pdf, scope, expected, key, font)
+    facts, rows = state.facts, state.rows
+    measured = facts["crop"]
+    art = measured["bbox_pt"]
     pin = fingerprint(facts)
     files, proofs = {}, {}
-    with Image.open(BytesIO(png), formats=("PNG",)) as image:
+    with Image.open(BytesIO(state.png), formats=("PNG",)) as image:
         for mode in _MODES:
-            plan = _plan(page, art, cap, src["key_bbox"], mode, side["tables"])
+            plan = _plan(state.page, art, state.cap, state.src["key_bbox"], mode, state.tables)
             if mode == "original" and "outside_links" in measured:
                 for box in plan[2:]:  # Caption and key are protected too.
                     require_clear_of_links(box, measured["outside_links"])
-            data = _render(image, rows, plan, names, mode, pin)
+            data = _render(image, rows, plan, state.fonts, mode, pin)
             files[f"tier2-{mode}.pdf"] = data
             proofs[mode] = dict(sha256=digest(data), page_size=plan[0], art=plan[1],
                                 caption=plan[2], key=plan[3])
@@ -278,7 +312,7 @@ def build(project, source_pdf, scope, expected, key, font, out, review=None, rev
     if accepted:
         signed = _pinned(review, review_pin)
         fields(signed, " ".join(form))
-        require(_identity(signed["reviewer"]) not in people, "independent appearance review required")
+        require(_identity(signed["reviewer"]) not in state.people, "independent appearance review required")
         form["reviewer"] = signed["reviewer"]
         require(encode(signed) == encode(form), "incomplete or stale appearance review")
         for name, data in files.items():
