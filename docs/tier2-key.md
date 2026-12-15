@@ -21,6 +21,8 @@ toàn trang. Công cụ không sửa ảnh, không đặt chữ đè lên hình,
    `id`, `text_en`, `text_vi`. Ví dụ trung tính:
    `{"id":"line","text_en":"Blue line","text_vi":"Đường xanh"}`.
    Không gom nhiều nhãn thành một. Dùng chữ thuần; giữ dấu, chỉ số, đơn vị.
+   Giữ nguyên hướng/thứ tự mũi tên và vị trí tương đối với số, đơn vị và dấu.
+   Người kiểm vẫn phải xác nhận mũi tên chỉ đúng đối tượng trong bản dịch.
 3. Người kiểm nguồn **khác người dịch** xem PDF cạnh PNG và kiểm đủ nhãn,
    đường kẻ, màu, vị trí, caption, nghĩa, thuật ngữ và vùng trống cho khóa.
    Lập `scope.json` với các trường sau, chỉ xác nhận sau khi đối chiếu:

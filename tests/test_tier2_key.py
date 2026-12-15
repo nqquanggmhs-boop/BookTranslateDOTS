@@ -58,6 +58,23 @@ class Contract(unittest.TestCase):
                 self.align([dict(LABELS[0], text_en=before)],
                            [dict(KEY[0], text_en=before, text_vi=after)])
 
+    def test_preserve_arrow_direction_order_and_numeric_anchors(self):
+        for en, vi in (("Blue line ↑", "Đường xanh"), ("Blue line ↑", "Đường xanh ↓"),
+                       ("Blue line ↗", "Đường xanh ↘"), ("Blue line ⇄", "Đường xanh ⇆"),
+                       ("Blue line ↑ ↓", "Đường xanh ↓ ↑"), ("Blue line ↑", "Đường xanh ↑ ↑"),
+                       ("5 mm ↑ 8 mm", "↑ 5 mm 8 mm"), ("5 mm ↑ 8 mm", "5 mm 8 mm ↑"),
+                       ("Blue line 🠉", "Đường xanh 🠋"), ("Blue line ⃗", "Đường xanh"),
+                       ("A⃗ B", "A B⃗")):
+            with self.subTest(en=en, vi=vi), self.assertRaisesRegex(ValueError, "changed.*arrows"):
+                self.align([dict(LABELS[0], text_en=en)],
+                           [dict(KEY[0], text_en=en, text_vi=vi)])
+        for en, vi in (("Blue line ↑", "Đường xanh ↑"), ("5 mm ↑ 8 mm ↓", "5 mm ↑ 8 mm ↓"),
+                       ("Blue line ->", "Đường xanh ->"), ("Blue line ↕", "Đường xanh ↕")):
+            with self.subTest(en=en, vi=vi):
+                self.assertEqual(self.align([dict(LABELS[0], text_en=en)],
+                                           [dict(KEY[0], text_en=en, text_vi=vi)])[0][1]["translation"],
+                                 f"{en} : {vi}")
+
     def test_no_key_over_other_ink(self):
         page = dict(figures={"plot": {"bbox": ART}}, boxes={"plot": [CAP["bbox"]]},
                     size=[300, 400])
@@ -67,7 +84,7 @@ class Contract(unittest.TestCase):
                       {"t": dict(page=1, bbox=[10, 260, 250, 390])})
 
 
-def fixture(root, tier1=False, changed=False):
+def fixture(root, tier1=False, changed=False, arrow=False):
     from reportlab.pdfgen.canvas import Canvas
     from PIL import Image
     buf = BytesIO()
@@ -76,7 +93,15 @@ def fixture(root, tier1=False, changed=False):
     c.setLineWidth(2)
     c.line(20, 362, 190, 303)
     c.drawString(26, 354, LABELS[0]["text_en"])
-    c.drawString(78, 340, LABELS[1]["text_en"])
+    labels, keys = LABELS, KEY
+    if arrow:
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        pdfmetrics.registerFont(TTFont("Synthetic Plot", str(FONT)))
+        c.setFont("Synthetic Plot", 12)
+        labels = [LABELS[0], dict(LABELS[1], text_en="Blue line ↑ ↓")]
+        keys = [KEY[0], dict(KEY[1], text_en=labels[1]["text_en"], text_vi="Đường xanh ↑ ↓")]
+    c.drawString(78, 340, labels[1]["text_en"])
     c.drawString(12, 245, CAP["text"])
     c.save()
     raw = buf.getvalue()
@@ -104,11 +129,11 @@ def fixture(root, tier1=False, changed=False):
     (target/"glossary_rules.json").write_bytes(RULES)
     (target/"GLOSSARY.md").write_bytes(b"line: duong")
     project = target/"project.json"
-    key = encode(dict(schema=1, figure="plot", labels=KEY))
+    key = encode(dict(schema=1, figure="plot", labels=keys))
     (root/"key.json").write_bytes(key)
     src = dict(schema=1, figure="plot", tier=2, policy="overlapping_graph", crop=receipt,
                reason="Line crosses source glyphs.", observed_labels=2, unresolved=[],
-               key_bbox=[10, 185, 260, 320], labels=LABELS, prepared_by="Translator",
+               key_bbox=[10, 185, 260, 320], labels=labels, prepared_by="Translator",
                reviewer="Source checker", checked_inseparable=True, checked_inventory=True,
                checked_glossary=True, checked_key_space=True,
                assessment_sha256=assess(project).report["fingerprint"],
@@ -166,6 +191,16 @@ class Proof(unittest.TestCase):
         self.assertEqual(result["status"], "region_checked")
         self.assertFalse(result["book_approved"])
         self.assertEqual(receipt["proofs"], result["proofs"])
+
+    def test_preserve_arrows_in_both_rendered_keys(self):
+        from pypdf import PdfReader
+        opts = fixture(self.folder(), arrow=True)
+        receipt = build(**opts)
+        for mode in ("original", "reflow"):
+            raw = (opts["out"]/f"tier2-{mode}.pdf").read_bytes()
+            page = PdfReader(BytesIO(raw)).pages[0]
+            self.assertIn("Blue line ↑ ↓ : Đường xanh ↑ ↓", page.extract_text())
+            self.assertEqual(digest(page.images[0].image.tobytes()), receipt["crop"]["rgb_sha256"])
 
     def test_no_downgrade_or_pixel_edits(self):
         for flag, error in (("tier1", "never downgrade Tier 1"), ("changed", "changed source plate")):

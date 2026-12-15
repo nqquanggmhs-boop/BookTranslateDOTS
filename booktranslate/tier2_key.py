@@ -7,9 +7,11 @@ from __future__ import annotations
 import argparse
 from io import BytesIO
 from pathlib import Path
+import re
 import sys
+import unicodedata
 
-from .guardrails import check_text
+from .guardrails import _numbers, check_text
 from .label_masks import _TAG_LIKE, _visual_marks
 from .pipeline import SPLIT, assess, load_rules
 from .proof_bundle import _check_placement, _pinned
@@ -19,10 +21,33 @@ from .source_crop import capture
 from .storage import (decode, digest, encode, fields, fingerprint, identifier,
                       plain, publish, read, require, version, write_files)
 from .table_proofs import _lines, _near
-from .visual import _EXCEPTIONS, _identity, _retention
+from .visual import _EXCEPTIONS, _identity, _retention, _visual_units
 
 _MODES = ("original", "reflow")
 _ROLES = ("label", "legend", "axis", "tick", "unit")
+_ASCII_ARROW = re.compile(r"<-+>|-+>|<-+|<==+>|==+>|<==+|=>")
+
+
+def _arrow_evidence(text):
+    """Keep the literal arrow order and its relation to quantities, units and signs."""
+    text = unicodedata.normalize("NFC", text)
+    parts, start, i = [], 0, 0
+    while i < len(text):
+        match = _ASCII_ARROW.match(text, i)
+        name = unicodedata.name(text[i], "")
+        if match or "ARROW" in name:
+            preceding = text[start:i]
+            end = match.end() if match else i+1
+            parts.append((_numbers(preceding)[0], _visual_units(preceding)[0],
+                          _visual_marks(preceding), text[i:end],
+                          text[i-1:i] if name.startswith("COMBINING") else ""))
+            i = start = end
+        else:
+            i += 1
+    if parts:
+        tail = text[start:]
+        parts.append((_numbers(tail)[0], _visual_units(tail)[0], _visual_marks(tail), None))
+    return parts
 
 
 def _figure(run, side, uid):
@@ -49,6 +74,7 @@ def _check(row, rules):
         plain(text, uid, 4096)
         require(not _TAG_LIKE.search(text) and SPLIT not in text, f"{uid}: plain text only")
     _retention(row, uid)
+    require(_arrow_evidence(en) == _arrow_evidence(vi), f"{uid}: changed arrows or numeric anchors")
     require(_visual_marks(en) == _visual_marks(vi), f"{uid}: changed visual signs")
     scripts = "⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉"
     require([c for c in en if c in scripts] == [c for c in vi if c in scripts],
