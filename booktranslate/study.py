@@ -87,7 +87,8 @@ def _interior_cuts(text: str) -> bytearray:
     # A quote can end on the decimal separator itself, even when a tag
     # separates it from the next digit. Do not bind ordinary punctuation
     # or the units of every standalone value to the preceding number.
-    for m in _NUMBER.finditer(text):
+    # Include the sign even for a leading decimal separator (e.g. −,8).
+    for m in re.finditer(_SCALAR, text):
         width = m.end() - m.start() - 1
         if width:
             cuts[m.start() + 1:m.end()] = b"\1" * width
