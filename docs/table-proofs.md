@@ -43,7 +43,10 @@ python -m booktranslate.table_proofs @src --out work/table-form
 Lần đầu chỉ tạo `table-review.json`. Không chỉnh băm hoặc định danh. Người lập
 ghi `prepared_by`. Người khác đối chiếu nguồn, từng ô neo, tên, chú thích, các
 cảnh báo, số, dấu, đơn vị và thuật ngữ. Chỉ đánh dấu từng mục `checked` sau khi
-đã kiểm, đặt `checked_source_and_glossary` thành `true` rồi ghi `reviewer`. Quy
+đã kiểm, đặt `checked_source_and_glossary` thành `true` rồi ghi `reviewer`.
+Với ô có `blank: true` trong hình học đã đo: đối chiếu nguồn và kiểm riêng ID
+của ô trong `checked`. Cả hai PDF giữ nét ô, không in chữ đệm; nhật ký
+vị trí của ô có `font_pt: null` và `lines: 0`. Quy
 tắc JSON được chạy lại, còn Markdown được ghim theo byte **để duyệt thủ công**.
 Giữ phiếu gốc; lưu phiếu đã điền thành `reviewed.json`. Người kiểm chuyển
 SHA-256 của phiếu cuối qua kênh độc lập, ví dụ
@@ -70,16 +73,18 @@ python -m booktranslate.table_proofs @src --review reviewed.json --expected $pin
 
 Mở cả hai PDF, so ảnh hiển thị và văn bản với nguồn. Bộ đọc lại kiểm số trang,
 kích thước, nét khung cắt gọn trong từng ô, chữ và phép biến đổi; không thể xác
-nhận chữ đẹp, nghĩa, số đo hay độ chính xác lâm sàng. Phông, nét, màu do bộ dựng chọn.
+nhận chữ đẹp, nghĩa, số đo hay độ chính xác lâm sàng. Phông và nét do bộ dựng chọn.
+Bộ dựng không tô nền ô. Giá trị mặc định GMHS `fill: "#ffffff"` được chấp
+nhận như dữ liệu mô tả, không dùng để phủ nền hoặc nội dung PDF gốc.
 
 **Nếu bị chặn**: không xóa cờ xoay, gộp ô, tô màu hoặc dấu để đi vòng. Sửa
 nguồn đo hoặc bản dịch có căn cứ, đo lại và xin phiếu mới với thư mục đích mới.
-Ô trống độc lập chưa hỗ trợ, khác ô bị ô gộp che. Định dạng nội dòng, chữ
+Ô trống độc lập phải được khai rõ, khác ô bị ô gộp che. Định dạng nội dòng, chữ
 phải sang trái, khoảng trắng phức tạp, thiếu glyph, tràn khi giảm đến 7 pt, bảng
 tiếp trang, tô màu hay ảnh cần xử lý riêng; không chấp nhận PDF thiếu phần. Lệnh không tự cấp chứng nhận, xuất bản hay cập nhật
 trạng thái toàn sách. Không đưa dữ liệu thật, phông và bản dựng vào Git.
 
-Kiểm mẫu giấy trung tính: `python -B -m unittest tests.test_table_proofs -v`.
+Kiểm mẫu giấy trung tính: `python -B -m unittest tests.test_table_proofs tests.test_table_blank_anchors -v`.
 Các phép thử dựng PDF cần ReportLab, pypdf và DejaVu Serif tại đường dẫn
 Linux trong tệp thử. Kiểm tra điểm ảnh sát biên cần thêm Poppler và Pillow;
 chế độ `-S` chỉ kiểm các cổng không phụ thuộc thư viện ngoài.

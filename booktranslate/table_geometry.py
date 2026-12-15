@@ -73,6 +73,24 @@ def _content(uid, text, vi, rules):
     return dict(id=uid, text=text, translation=vi, warnings=[x["code"] for x in checks])
 
 
+def _blank_anchors(grid, height, width):
+    """Only reviewer-declared, truly empty cells; never identify by whitespace."""
+    if "blank_anchors" not in grid:
+        return set()
+    slots = grid["blank_anchors"]
+    require(isinstance(slots, list) and 0 < len(slots) <= height * width,
+            "expected nonempty measured blank anchors")
+    for slot in slots:
+        require(isinstance(slot, list) and len(slot) == 2
+                and all(type(v) is int for v in slot)
+                and 0 <= slot[0] < height and 0 <= slot[1] < width,
+                "invalid blank anchor coordinates")
+    anchors = {tuple(slot) for slot in slots}
+    require(len(anchors) == len(slots) and slots == sorted(slots),
+            "blank anchors must be sorted and unique")
+    return anchors
+
+
 def _cells(grid, region, unit, rules):
     en, vi = region["rows_en"], unit["rows_vi"]
     require(en == unit["rows_en"] and isinstance(en, list) and en
@@ -85,19 +103,27 @@ def _cells(grid, region, unit, rules):
     dx, dy = body[2] - body[0], body[3] - body[1]
     xs = _edges(grid["x_edges"], width, dy if rotation else dx)
     ys = _edges(grid["y_edges"], height, dx if rotation else dy)
+    blanks = _blank_anchors(grid, height, width)
     down = _spans(region.get("cell_rowspans", []), height, width, "row")
     across = _spans(region.get("cell_colspans", []), height, width, "col")
     owners = [[None] * width for _ in range(height)]
     anchors = []
     for r in range(height):
         for c in range(width):
+            slot = (r, c)
             if owners[r][c] is not None:
-                require(en[r][c] == vi[r][c] == "" and (r, c) not in down
-                        and (r, c) not in across, "covered slot has content or a new anchor")
+                require(en[r][c] == vi[r][c] == "" and slot not in down
+                        and slot not in across and slot not in blanks,
+                        "covered slot has content or a new anchor")
                 continue
             uid = identifier(f"{unit['uid']}-r{r + 1}c{c + 1}")
-            item = _content(uid, en[r][c], vi[r][c], rules)
-            h, w = down.get((r, c), 1), across.get((r, c), 1)
+            h, w = down.get(slot, 1), across.get(slot, 1)
+            if slot in blanks:
+                require(h == w == 1 and en[r][c] == vi[r][c] == "",
+                        "declared blank must be a single unmerged anchor empty in both languages")
+                item = dict(id=uid, text="", translation="", warnings=[], blank=True)
+            else:
+                item = _content(uid, en[r][c], vi[r][c], rules)
             for i in range(r, r + h):
                 for j in range(c, c + w):
                     require(owners[i][j] is None, "overlapping merged cells")
@@ -140,7 +166,8 @@ def _check_inventory(units, regions, selected, page):
 def inspect_table(batch_raw: bytes, layout_raw: bytes, grid_raw: bytes, rules_raw: bytes) -> dict:
     """Check one explicitly selected table, not the other regions or the whole book."""
     batch, layout, grid = map(decode, (batch_raw, layout_raw, grid_raw))
-    fields(grid, "schema page table rotated batch_sha256 layout_sha256 x_edges y_edges")
+    fields(grid, "schema page table rotated batch_sha256 layout_sha256 x_edges y_edges",
+           "blank_anchors")
     version(grid)
     require(grid["batch_sha256"] == digest(batch_raw)
             and grid["layout_sha256"] == digest(layout_raw), "stale measurement")
