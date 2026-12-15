@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import find_spec
 from io import BytesIO, StringIO
 from pathlib import Path
+from math import ceil, floor
 import shutil
 import subprocess
 import sys
@@ -134,14 +135,22 @@ class TableProofTests(unittest.TestCase):
                     text = page.extract_text()
                     for item in [*self.geometry["cells"], *self.geometry["parts"].values()]:
                         self.assertEqual(text.count(item["translation"]), 1)
-                    rects = []
+                    rects, borders = [], []
                     ops = page.get_contents().operations
                     for i, (args, op) in enumerate(ops[:-1]):
                         if op == b"cm":
                             matrix = args
-                        elif op == b"re" and ops[i+1][1] == b"S":
+                        elif op == b"re" and ops[i+1][1] == b"W*":
                             rects.append((matrix, args))
+                        elif op == b"re" and ops[i+1][1] == b"S":
+                            borders.append((matrix, args))
                     self.assertEqual(len(rects), 7)
+                    self.assertEqual(len(borders), 7)
+                    for (cm, box), (m, stroke) in zip(rects, borders, strict=True):
+                        self.assertEqual(cm, m)
+                        self.assertEqual([float(v) for v in stroke[:2]], [.4, .4])
+                        self.assertAlmostEqual(float(stroke[2]), float(box[2])-.8, 3)
+                        self.assertAlmostEqual(float(stroke[3]), float(box[3])-.8, 3)
                     if mode == "original":
                         self.assertEqual(rects[0], (expected, [0, 0, 70, 80]))
                         self.assertEqual(rects[1][1], [0, 0, 230, 30])
@@ -158,6 +167,7 @@ class TableProofTests(unittest.TestCase):
         draw = Canvas.drawString
         rect = Canvas.rect
         clip = Canvas.clipPath
+        thickness = Canvas.setLineWidth
 
         def lose_sign(canvas, x, y, text):
             draw(canvas, x, y, text.replace("−", "") if canvas._pagesize[0] == 595 else text)
@@ -169,16 +179,20 @@ class TableProofTests(unittest.TestCase):
             if canvas._pagesize[0] != 595:
                 clip(canvas, path, **options)
 
+        def thick_border(canvas, value):
+            thickness(canvas, 3 if canvas._pagesize[0] == 595 else value)
+
         for name, broken, reason in [("drawString", lose_sign, "wrong text"),
                                      ("rect", lose_border, "unstroked cell"),
-                                     ("clipPath", lose_clip, "unclipped cell")]:
+                                     ("clipPath", lose_clip, "unclipped cell"),
+                                     ("setLineWidth", thick_border, "wrong outline width")]:
             with patch.object(Canvas, name, broken):
                 self.assertIn(reason, self.run_case("bad", args, 2))
 
     @PDF
     @unittest.skipUnless(shutil.which("pdftoppm") and find_spec("PIL"),
                          "optional Poppler and Pillow for raster edge verification")
-    def test_tight_original_bbox_no_pixels_outside_measured_region(self):
+    def test_tight_frame_no_pixels_outside_measured_or_reflow_region(self):
         from PIL import Image, ImageDraw
 
         for angle in (0, 90, 270):
@@ -190,15 +204,23 @@ class TableProofTests(unittest.TestCase):
                 reg["bbox"] = reg["body_bbox"][:]
                 self.setup_case(data, {})
                 self.run_case("proof", self.pin(self.signed()))
-                pdf = self.root / "proof" / "table-original.pdf"
-                raw = subprocess.check_output(["pdftoppm", "-png", "-r", "288", "-singlefile", str(pdf)])
-                view = Image.open(BytesIO(raw)).convert("L")
-                x, y, r, b = [v*4 for v in reg["bbox"]]
-                inside = view.crop([x, y, r, b])
-                self.assertGreater(sum(inside.histogram()[:230]), 300, "drawing vanished")
-                outside = view.copy()
-                ImageDraw.Draw(outside).rectangle([x, y, r-1, b-1], fill=255)
-                self.assertEqual(outside.getextrema(), (255, 255), "ink outside measured region")
+                out = self.root / "proof"
+                audit = decode((out / "table-audit.json").read_bytes())
+                for mode in ("original", "reflow"):
+                    pdf = out / f"table-{mode}.pdf"
+                    raw = subprocess.check_output(["pdftoppm", "-png", "-r", "288", "-singlefile", str(pdf)])
+                    view = Image.open(BytesIO(raw)).convert("L")
+                    boxes = [row["bbox"] for row in audit[mode]["positions"].values()]
+                    extent = [min(p[0] for p in boxes), min(p[1] for p in boxes),
+                              max(p[2] for p in boxes), max(p[3] for p in boxes)]
+                    if mode == "original":
+                        self.assertEqual(extent, reg["bbox"])
+                    x, y, r, b = [(floor if i < 2 else ceil)(v*4) for i, v in enumerate(extent)]
+                    inside = view.crop([x, y, r, b])
+                    self.assertGreater(sum(inside.histogram()[:230]), 300, "drawing vanished")
+                    outside = view.copy()
+                    ImageDraw.Draw(outside).rectangle([x, y, r-1, b-1], fill=255)
+                    self.assertEqual(outside.getextrema(), (255, 255), "ink outside measured region")
 
     @PDF
     def test_no_partial_output_on_overflow_or_unsupported_text(self):

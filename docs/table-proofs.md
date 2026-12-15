@@ -61,6 +61,8 @@ python -m booktranslate.table_proofs @src --review reviewed.json --expected $pin
 ```
 
 - `table-original.pdf`: cỡ trang gốc, ô và chữ theo góc và tọa độ đã đo.
+  Khung vẫn theo cạnh đo, nét dày 0,5 pt được lùi vào 0,4 pt và cắt trong ô
+  để không chạm nội dung liền kề. Bản dàn lại cũng áp dụng quy tắc này.
 - `table-reflow.pdf`: bảng đọc thẳng trên khổ 595 × 842 điểm, giữ tỷ lệ các
   cạnh và ô gộp, tên và chú thích được dàn lại.
 - `table-audit.json`: băm PDF, băm bản đo và phiếu, trang nguồn, ma trận ô neo,

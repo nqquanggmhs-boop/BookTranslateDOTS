@@ -15,6 +15,8 @@ from .storage import decode, digest, encode, fields, publish, read, require, wri
 from .table_geometry import inspect_table
 
 _MODES = ("original", "reflow")
+_OUTLINE_WIDTH = .5
+_OUTLINE_INSET = .4  # points; .15 pt between the stroked edge and the cell boundary
 
 
 def _matrix(box, angle, height):
@@ -124,22 +126,27 @@ def _readback(data, size, pin, strokes, lines):
 
     page.extract_text(visitor_text=check)
     require(next(expected, None) is None, "missing table content")
-    # Just one local model matrix per q/Q pair. Each outline must be
-    # stroked *inside* its exact cell clip: PDF strokes are centered on re.
+    # Just one local model matrix per q/Q pair. Each centered PDF
+    # stroke must sit inside its clip with the prescribed physical clearance.
     observed = []
     current = None
     clip = None
+    width = []
     ops = page.get_contents().operations
     for i, (args, op) in enumerate(ops):
         if op == b"q":
             require(current is None, "unexpected nesting")
             current = []
+            width = []
         elif op == b"Q":
             require(current and clip is None, "invalid clipped placement")
             current = None
         elif op == b"cm" and current is not None:
             require(not current, "unexpected transform")
             current = args
+        elif op == b"w" and current is not None:
+            require(not width, "unexpected line width change")
+            width = args
         elif op == b"re":
             require(current, "missing cell matrix")
             tail = [next_op for _, next_op in ops[i+1:i+3]]
@@ -148,11 +155,18 @@ def _readback(data, size, pin, strokes, lines):
                 clip = args
             else:
                 require(tail[:1] == [b"S"], "unstroked cell")
-                require(clip is not None and _near(clip, args), "unclipped cell")
+                require(clip is not None and _near(args, _outline(clip[2], clip[3])),
+                        "unclipped cell or incorrect inset")
+                require(_near(width, [_OUTLINE_WIDTH]), "wrong outline width")
+                observed.append([*current, *clip])
                 clip = None
-                observed.append([*current, *args])
     require(current is None and len(strokes) == len(observed) and
             all(_near(a, b) for a, b in zip(observed, strokes)), "wrong merged cell outlines")
+
+
+def _outline(w, h):
+    d = _OUTLINE_INSET
+    return [d, d, w-2*d, h-2*d]
 
 
 def _render(table, rows, mode, names, pin):
@@ -177,9 +191,9 @@ def _render(table, rows, mode, names, pin):
             interior = canvas.beginPath()
             interior.rect(0, 0, w, h)
             canvas.clipPath(interior, stroke=0, fill=0)
-            canvas.setLineWidth(.5)
+            canvas.setLineWidth(_OUTLINE_WIDTH)
             canvas.setStrokeColorRGB(.35, .48, .50)
-            canvas.rect(0, 0, w, h)
+            canvas.rect(*_outline(w, h))
             strokes.append([*matrix, 0, 0, w, h])
         canvas.setFillColorRGB(*((.05, .32, .32) if row["role"] == "title" else (.08, .13, .17)))
         canvas.setFont(names["normal"], points)
