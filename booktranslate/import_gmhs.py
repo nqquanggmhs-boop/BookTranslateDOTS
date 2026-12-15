@@ -136,7 +136,10 @@ def _index(batch: dict, layout: dict, chapter: str, side: dict) -> tuple[dict, d
             else:
                 require(not region.get("graphic_body"), "unexpected graphic body")
             require(type(region.get("graphic_body", False)) is bool, "invalid graphic_body")
-            if kind == "figure_caption" or (kind == "table" and region.get("graphic_body")):
+            mapped = kind == "figure_caption" or (kind == "table" and region.get("graphic_body"))
+            require(mapped or region.get("graphic_bbox") is None,
+                    f"page {page}, region {rid}: unbound graphic_bbox")
+            if mapped:
                 uid = rid if kind == "figure_caption" else identifier(rid + "_title")
                 require(uid not in regions, "duplicate graphic")
                 regions[uid] = (page, region)
@@ -185,6 +188,8 @@ def _graphics(batch: dict, pages: dict, regions: dict, side: dict) -> dict:
             _inside(table["bbox"], [0, 0, *pages[page]["size"]])
             tables.add(uid)
         if uid not in regions:
+            require(unit.get("graphic_bbox") is None,
+                    f"page {page}, unit {uid}: unbound graphic_bbox")
             require(unit.get("kind") != "figure_caption" and not unit.get("graphic_body")
                     and not unit.get("image") and not unit.get("tier1_axis_candidates")
                     and not unit.get("tier1_axis_vi"), "unmapped visual unit")

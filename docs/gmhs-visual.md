@@ -20,6 +20,8 @@ Thực hiện ngoại tuyến, mỗi lần một lô, với thư mục đích m�
 
 `pages` là **gợi ý vị trí**, không phải bản dàn trang có thể nghiệm thu. Chỉ một số vùng có tọa độ trực tiếp, như chú thích và tiêu đề. Không tự chia đều các hộp văn bản nhiều cột hoặc ô bảng. Phải đối chiếu và hoàn tất vùng bị thiếu, khoảng ngắt, hướng chữ, màu nền, khoảng đệm và mặt nạ trước khi dựng hình; không lấy hộp bao bảng thay cho hộp từng ô. Giữ danh sách nhãn đã phát hiện ở Tier 1; hình có `tier: null` cần phân loại thủ công.
 
+Trên trang thuộc lô, nếu một vùng hoặc đơn vị có `graphic_bbox` khác `null` nhưng không gắn với chú thích hình hoặc thân bảng đồ họa, lệnh dừng trước khi tạo dự án (`unbound graphic_bbox`). Đối chiếu số trang và ID báo lỗi với ảnh gốc, kiểm tra lại liên kết trên bản sao rồi nhập lại. Không xóa tọa độ để bỏ qua lỗi. Hộp bố cục thông thường (`bbox`) không tự xác định một hình; các trang ngoài lô không thuộc lần kiểm tra này.
+
 Lệnh từ chối dữ liệu không ghép được an toàn, gồm vùng nhãn đích chồng nhau (kể cả với nhãn chưa dịch), vùng nhãn ngoài hình, nhãn dịch không có ứng viên nguồn, dải xóa phụ không có chữ, nhãn HTML phức tạp, bảng xoay, ô rỗng hoặc gộp, hoặc hàng văn bản xuất hiện đồng thời với thân bảng đồ họa. Với các trường hợp này, giữ nguyên bản đầu vào, lập bản đồ đã đối chiếu riêng; không xóa nhãn, ô hay tọa độ chỉ để vượt kiểm tra. Lệnh không OCR, thay chữ trong ảnh hay đọc khối Markdown Luka.
 
 Số trang in là số nguyên dương, hoặc `null` nếu chưa biết. Nhãn chỉ có đơn vị (ví dụ `°C` hoặc `mL/kg`) không bị bỏ qua; người duyệt vẫn phải đối chiếu từng nhãn, kể cả nhãn không có số.
