@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from itertools import groupby
 from pathlib import Path
 import re
+import unicodedata
 
 from . import __version__, study
-from .guardrails import INLINE, Rules, _NAMES, _numbers, check_text, inline_tags, parse_rules
+from .guardrails import (INLINE, Rules, _NAMES, _UNITS, _WORDS, _numbers, check_terms,
+                         check_text, inline_tags, parse_rules)
 from .intake import load_source
 from .storage import (decode, digest, encode, fields, filename, fingerprint,
                       identifier, no_links, plain, read, require, version)
@@ -21,14 +23,76 @@ _PAGE_ONLY = re.compile(r"(?:(?:page|p\.|trang|tr\.)\s*)?\d{1,7}(?:\s*(?:/|of)\s
 WIRE_VERSION = "booktranslate:" + __version__
 
 
-def _script_view(text: str) -> tuple[list, str]:
-    """Keep positional numeric evidence for each ordered sup/sub region.
-
-    Call only on balanced matching tags. Remove emphasis first: it can
-    legitimately split a number. Never modify the source or response.
-    """
-    text = INLINE.sub(lambda m: m[0] if m[0] in SCRIPT_TAGS else "", text)
+def _script_parts(text: str) -> list[str]:
+    # Only after checking balanced matching tags. Emphasis can split a number.
+    # Split first so removing emphasis cannot synthesize extra script tags.
     parts = re.split(r"(</?su[bp]>)", text)
+    return [part if i % 2 else INLINE.sub("", part) for i, part in enumerate(parts)]
+
+
+# This is not a classifier for arbitrary words, names, or reference IDs.
+# Require an explicit bilingual citation anchor, not merely adjacent letters.
+_CITATION = (("et al.", "và cộng sự"), ("study.", "nghiên cứu"), ("paper.", "bài báo"))
+_REPORT = (("found", "ghi nhận"), ("reported", "báo cáo"), ("showed", "cho thấy"))
+_NOT_PROSE = {word.casefold() for phrase in (*_UNITS, *_WORDS) for word in phrase.split()}
+_NOT_PROSE.update("""
+    to đến tới per minimum maximum zero one two three four five six seven eight nine ten eleven
+    twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty
+    fifty sixty seventy eighty ninety hundred thousand million billion trillion dozen half quarter
+    single double triple twice percent gram grams milligram milligrams microgram micrograms liters
+    milliliters millimeters centimeters units không một mốt hai ba bốn tư năm lăm sáu bảy tám chín
+    mười mươi trăm nghìn ngàn triệu tỷ tỉ chục tá nửa rưỡi gấp lần phần liều mét lít
+""".split())
+
+
+def _prose_only(text):
+    # Reject any non-note quantity, even if a generic tokenizer could be
+    # tricked by a grouped decimal, scale word, code or unsupported unit.
+    if (unicodedata.normalize("NFKC", text) != text
+            or any(c.isnumeric() or not (c.isalpha() or c.isspace() or c in ".,;") for c in text)):
+        return False
+    return all(len(word) > 1 and (word.islower() or word.istitle())
+               and word.casefold() not in _NOT_PROSE
+               for word in re.findall(r"\w+", text))
+
+
+def _citation_slots(en, vi):
+    """Opt in only a whole note-only paragraph. Otherwise retain the old gate."""
+    if en[1::2] != ["<sup>", "</sup>"] * (len(en) // 4):
+        return set()
+    slots = set(range(2, len(en), 4))
+    for i in slots:
+        if en[i] != vi[i] or not re.fullmatch(r"[1-9][0-9]{0,3}", en[i]):
+            return set()
+    for i in range(0, len(en), 4):
+        left, right = (unicodedata.normalize("NFC", parts[i]) for parts in (en, vi))
+        if not (_prose_only(left) and _prose_only(right)):
+            return set()
+        if i and not (i == len(en) - 1 and not left and not right):
+            for a, b in _REPORT:
+                if (re.match(r" " + a + r"\b", left.casefold())
+                        and re.match(r" " + b + r"\b", right.casefold())):
+                    left, right = left[len(a) + 1:], right[len(b) + 1:]
+                    break
+            else:
+                return set()
+        if i < len(en) - 1:
+            for a, b in _CITATION:
+                if ((" " + left.casefold()).endswith(" " + a)
+                        and (" " + right.casefold()).endswith(" " + b)):
+                    left, right = left[:-len(a)], right[:-len(b)]
+                    break
+            else:
+                return set()
+        # Unknown context, including author names, must match exactly.
+        if left != right:
+            return set()
+    return slots
+
+
+def _script_view(text: str | list[str], citations=frozenset()) -> tuple[list, str]:
+    """Keep positional numeric evidence for each ordered sup/sub region."""
+    parts = _script_parts(text) if isinstance(text, str) else text
     profile, view = [], []
     depth, active = 0, False
     for i in range(0, len(parts), 2):
@@ -55,7 +119,11 @@ def _script_view(text: str) -> tuple[list, str]:
         # Don't fuse adjacent digits. Retain unit powers in rates (cm^2/s)
         # and other unit names that span a subscript boundary.
         previous = parts[i - 2].rstrip() if i else ""
-        if i and parts[i - 1] == "<sup>" and SCRIPT_UNIT.search(previous) and (
+        if i in citations:
+            # Bound the unchanged note ID in the numeric view only, after
+            # checking its actual digits, script position and signs above.
+            region = "[" + region + "]"
+        elif i and parts[i - 1] == "<sup>" and SCRIPT_UNIT.search(previous) and (
                 power := re.fullmatch(r"([+−-]?)\s*(\d+)", region.strip())):
             view[-1] = view[-1].rstrip()
             region = "^" + power[1] + power[2]
@@ -81,12 +149,21 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
         error("split", "Wrong number of split markers or empty fragment.")
     original, good_original = inline_tags(source)
     translated, good_translation = inline_tags(vi)
-    numeric_text = None
+    numeric_text = boundary_text = None
     if original != translated or not good_original or not good_translation:
         error("inline_tags", "Restore balanced inline tags and their original order.")
     elif any(tag in SCRIPT_TAGS for tag in original):
-        before, en_view = _script_view(source)
-        after, vi_view = _script_view(vi)
+        en_parts, vi_parts = _script_parts(source), _script_parts(vi)
+        citations = _citation_slots(en_parts, vi_parts) if unit["kind"] == "paragraph" else set()
+        if citations:
+            problems.append({"severity": "warning", "code": "citation_boundary",
+                             "message": f"Check note placement and punctuation ({len(citations)})."})
+            # A terminal word must not escape a literal trap by joining its
+            # note ID. Check this boundary in addition to the raw glossary.
+            boundary_text = "".join((" " if i in citations else "") + vi_parts[i]
+                                    for i in range(0, len(vi_parts), 2)).replace(SPLIT, " ")
+        before, en_view = _script_view(en_parts, citations)
+        after, vi_view = _script_view(vi_parts, citations)
         if before != after:
             error("numeric_script", "Restore numbers and signs in their original sup/sub regions.")
         if before or after:
@@ -95,6 +172,10 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
     clean_vi = INLINE.sub("", vi.replace(SPLIT, " ")).strip()
     require(clean_en and clean_vi, "segment without usable text")
     problems.extend(check_text(clean_en, clean_vi, rules, numeric_text=numeric_text))
+    if boundary_text is not None:
+        for finding in check_terms(boundary_text, rules):
+            if finding not in problems:
+                problems.append(finding)
     if clean_en.casefold() == clean_vi.casefold() and re.search("[a-zA-Z]", clean_en):
         problems.append({"severity": "warning", "code": "unchanged",
                          "message": "Confirm intentional retention of source text."})

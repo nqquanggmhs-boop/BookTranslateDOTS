@@ -96,6 +96,14 @@ Khi trích nội dung **có chữ số** làm chứng cứ, đáp án đúng c�
 
 Với `<sup>` hoặc `<sub>` chứa số, giữ cơ số, dấu và từng chữ số trong đúng vùng. Ví dụ `10<sup>3</sup> cm` không được biến thành `10<sup></sup>3 cm` hoặc `1<sup>03</sup> cm`. Dấu sau chữ số cũng thuộc chỉ số: `X<sup>2+</sup>` không được biến thành `X<sup>2</sup>+`. Không đặt `||SPLIT||` giữa cơ số và chỉ số, hay trong chỉ số. Khi phát hiện thay đổi này, `check` báo lỗi `numeric_script` và `release` không xuất. Đổi dấu thập phân từ chấm sang phẩy hoặc dùng dấu trừ Unicode tương đương vẫn được phép. Kiểm tra không viết lại thẻ hoặc dữ liệu gốc.
 
+Trong `paragraph`, `Paper.<sup>7</sup>` → `Bài báo<sup>7</sup>` có thể là cùng số trích dẫn. `check` không đọc dấu chấm thành dấu thập phân **chỉ khi toàn đoạn** thỏa các điều kiện dưới đây:
+
+- Mọi chỉ số là số nguyên dương trùng từng chữ số, gồm 1–4 chữ số, không có số 0 đầu. Không có số nào khác, chỉ số lồng, dấu toán học, mã, đơn vị hay từ chỉ số lượng đã nhận diện.
+- Trước mỗi chỉ số là một cặp cụm rõ ràng: `et al.` → `và cộng sự`, `study.` → `nghiên cứu` hoặc `paper.` → `bài báo`. Sau đó là cuối đoạn hoặc cặp `found` → `ghi nhận`, `reported` → `báo cáo`, `showed` → `cho thấy`. Phần văn bản còn lại, kể cả tên tác giả, phải khớp sau chuẩn hóa Unicode NFC.
+- Cảnh báo `citation_boundary` bắt buộc kiểm tra từng vị trí và dấu câu với bản gốc. Đây không phải xác nhận đó là trích dẫn. Đối chiếu bẫy thuật ngữ cả khi tách số và khi không tách.
+
+Nếu không đủ điều kiện, giữ phép kiểm cũ, kể cả lỗi `numeric_mismatch`. Không tự sửa dữ liệu hay bỏ qua lỗi để xuất.
+
 Đổi thứ tự các lượng không gắn với chỉ số trong cùng vùng vẫn có thể báo `number_order`. Số liền nhau, chẳng hạn cơ số và số mũ, có thể báo `numeric_ambiguous` dù các chỉ số khớp; hãy đối chiếu công thức trước khi xác nhận. Đây không phải bộ giải toán, không xác định được biến hoặc nhãn đúng theo ngữ cảnh. Kiểm tra trên áp dụng cho bản dịch. Phần 4 mô tả quy tắc riêng khi trích dẫn học liệu.
 
 ## 4. Học liệu và truy nguồn
