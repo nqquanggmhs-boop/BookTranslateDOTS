@@ -465,6 +465,10 @@ class Workflow(unittest.TestCase):
             ("20 đến <i>30</i> cm", "20"),
             ("20 <strong>tới</strong> 30 cm", "30 cm"),
             ("20 <strong>tới</strong> 30 cm", "20"),
+            ("3,<b>8</b> cm", "3,"), ("3.<i>8</i> cm", "3."),
+            ("3<em>,</em>8 cm", "3<em>,</em>"), ("3,8 cm", "3,"),
+            ("3.8e+2 cm", "3.8e+"), ("0.25e-4 cm", "0.25e-"),
+            ("0.25e−4 cm", "0.25e−"), ("0.25e−4 cm", "−4"),
             ("1/2 cm", "2 cm"), ("1⁄2 cm", "2 cm"), ("1⁄2 cm", "1"),
             ("1 ⁄ 2 cm", "2 cm"), ("1 / 2 cm", "2 cm"), ("1 ∕ 2 cm", "2 cm"),
             ("10<sup>3</sup> cm", "3"), ("10<sup>3</sup> cm", "10"),
@@ -490,6 +494,11 @@ class Workflow(unittest.TestCase):
             ("Dải 1⁄2 cm; thẻ 2 cm.", "2 cm"),
             ("<b>30 cm</b> trên mặt giấy.", "30 cm"),
             ("Vị trí 1 và 2.", "1"),
+            ("Dải 3,<b>8</b> cm.", "3,<b>8</b>"),
+            ("Dải 3<em>,</em>8 cm.", "3<em>,</em>8"),
+            ("Dải 3,8 cm.", "3,8"), ("Mục 3. Mục 4.", "3."),
+            ("Dải 3,8 cm; mục 3, mục 4.", "3,"),
+            ("Dải 0.25e−4 cm.", "0.25e−4"), ("Nhãn 3, 4, 5.", "3, 4, 5."),
         ]:
             with self.subTest(text=text, valid=valid):
                 self.assertTrue(_whole_quote(text, valid))
@@ -519,6 +528,7 @@ class Workflow(unittest.TestCase):
              normalize("NFD", "lớn hơn 30 cm")),
             ("<b>20</b> to 30 cm", "<b>20</b> đến 30 cm", "30 cm"),
             ("n<b>o</b> greater than 30 cm", "kh<b>o</b>\u0302ng lớn hơn 30 cm", "lớn hơn 30 cm"),
+            ("3.<b>8</b> cm", "3,<b>8</b> cm", "3,"),
             ("1⁄2 cm", "1⁄2 cm", "2 cm"),
             ("10<sup>3</sup> cm", "10<sup>3</sup> cm", "10"),
             ("<sup>2+</sup>", "<sup>2+</sup>", "2"),
@@ -537,8 +547,12 @@ class Workflow(unittest.TestCase):
                     self.drafts.write_bytes(encode({"schema": 1, "items": [candidate]}))
                     with self.subTest(vi=vi, kind=candidate["type"], excerpt=excerpt):
                         if excerpt == cut:
-                            with self.assertRaisesRegex(ValueError, "quote|cloze span"):
-                                assess(self.path)
+                            out = self.temp / (candidate["type"] + digest(vi.encode())[:12])
+                            for args in (("check", self.path),
+                                         ("release", self.path, "--review", self.approval)):
+                                error = self.cli(*args, "--out", out, code=2)
+                                self.assertRegex(error, "quote|cloze span")
+                                self.assertFalse(out.exists())
                         else:
                             self.assertFalse(assess(self.path).blocked)
 

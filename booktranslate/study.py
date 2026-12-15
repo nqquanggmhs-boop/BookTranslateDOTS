@@ -81,7 +81,16 @@ def _quantity_view(text: str) -> tuple[str, array | None]:
 
 def _interior_cuts(text: str) -> bytearray:
     """Protect qualified and compound quantities without merging standalone values."""
+    # A one-for-one sign mapping keeps offsets valid for scientific notation.
+    text = text.replace("−", "-")
     cuts = bytearray(len(text) + 1)
+    # A quote can end on the decimal separator itself, even when a tag
+    # separates it from the next digit. Do not bind ordinary punctuation
+    # or the units of every standalone value to the preceding number.
+    for m in _NUMBER.finditer(text):
+        width = m.end() - m.start() - 1
+        if width:
+            cuts[m.start() + 1:m.end()] = b"\1" * width
     for m in _QUANTITY.finditer(text):
         if (any(m.group("limit", "rate", "interval"))
                 or _JOIN.search(text, m.start(), m.end())):
