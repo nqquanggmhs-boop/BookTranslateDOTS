@@ -149,6 +149,7 @@ _BASIS_HINT = re.compile(
 )
 _PER = re.compile(r"\s*(?:/|per\b|trên\b)")
 _NUMBER = re.compile(r"(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
+INLINE = re.compile(r"</?(?:em|strong|sup|sub|i|b)>")
 _SUPER = re.compile(r"[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+")
 _RANGE = re.compile(r"(?:-|–|—|to|đến)\s*([+-]?)")
 # Only explicit comparisons next to a numeral; not a semantic translation checker.
@@ -173,6 +174,17 @@ _LIMIT = rf"(?:[<>!]=|[<>=≤≥≠≈~±]|(?<!\w)(?:{_LIMIT_WORDS}))"
 _PREFIX = re.compile(rf"({_LIMIT})?\s*([+-])?$")
 _PRE_UNIT = re.compile(r"(?<!\w)(?:" + _NAMES + r")\s*[:=]?\s*$")
 _PLAIN = re.compile(r"\s*(?!(?:and|or|to|và|đến|hoặc|x)\b)[^\W\d_]", re.IGNORECASE)
+
+
+def inline_tags(text: str) -> tuple[list[str], bool]:
+    tokens, stack = INLINE.findall(text), []
+    for token in tokens:
+        if token.startswith("</"):
+            if not stack or stack.pop() != token[2:-1]:
+                return tokens, False
+        else:
+            stack.append(token[1:-1])
+    return tokens, not stack
 
 
 def _number(raw):

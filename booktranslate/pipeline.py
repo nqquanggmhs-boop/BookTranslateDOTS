@@ -8,29 +8,17 @@ from pathlib import Path
 import re
 
 from . import __version__, study
-from .guardrails import Rules, _NAMES, _numbers, check_text, parse_rules
+from .guardrails import INLINE, Rules, _NAMES, _numbers, check_text, inline_tags, parse_rules
 from .intake import load_source
 from .storage import (decode, digest, encode, fields, filename, fingerprint,
                       identifier, plain, read, require, version)
 
 SPLIT = "||SPLIT||"
-INLINE = re.compile(r"</?(?:em|strong|sup|sub|i|b)>")
 SCRIPT_TAGS = {"<sup>", "</sup>", "<sub>", "</sub>"}
 SCRIPT_UNIT = re.compile(rf"(?<![^\W\d_])(?:{_NAMES})$")
 _PAGE_ONLY = re.compile(r"(?:(?:page|p\.|trang|tr\.)\s*)?\d{1,7}(?:\s*(?:/|of)\s*\d{1,7})?",
                         re.IGNORECASE)
 WIRE_VERSION = "booktranslate:" + __version__
-
-
-def _inline(text: str) -> tuple[list[str], bool]:
-    tokens, stack = INLINE.findall(text), []
-    for token in tokens:
-        if token.startswith("</"):
-            if not stack or stack.pop() != token[2:-1]:
-                return tokens, False
-        else:
-            stack.append(token[1:-1])
-    return tokens, not stack
 
 
 def _script_view(text: str) -> tuple[list, str]:
@@ -91,8 +79,8 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
     if vi.count(SPLIT) != unit.get("split_count", 0) or any(
             not INLINE.sub("", part).strip() for part in vi.split(SPLIT)):
         error("split", "Wrong number of split markers or empty fragment.")
-    original, good_original = _inline(source)
-    translated, good_translation = _inline(vi)
+    original, good_original = inline_tags(source)
+    translated, good_translation = inline_tags(vi)
     numeric_text = None
     if original != translated or not good_original or not good_translation:
         error("inline_tags", "Restore balanced inline tags and their original order.")
