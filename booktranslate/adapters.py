@@ -137,8 +137,8 @@ def gmhs_batch(raw: bytes, chapter: str, title: str) -> tuple[dict, dict[str, st
 
 
 def initialize(path: Path, out: Path, fmt: str, book: str, chapter: str, title: str,
-               first: int | None, last: int | None, assets: Path | None) -> None:
-    """Create an isolated, editable project. A real glossary must be supplied locally."""
+               first: int | None, last: int | None, assets: Path | None) -> list[int]:
+    """Create a local project and return PDF pages needing inspection before translation."""
     identifier(book)
     identifier(chapter)
     plain(title, "title", 500)
@@ -171,3 +171,5 @@ def initialize(path: Path, out: Path, fmt: str, book: str, chapter: str, title: 
         write_files(staged, files)
         validated = load_project(staged / "project.json")
         write_files(staged, {"translations.json": encode(validated.packet(values))})
+        markers = list(validated.pdf_page_markers().values())
+    return markers

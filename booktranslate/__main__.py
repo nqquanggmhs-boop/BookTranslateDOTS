@@ -48,9 +48,11 @@ def main(argv: list[str] | None = None) -> int:
     code = 0
     try:
         if args.cmd == "init":
-            initialize(args.path, args.out, args.format, args.book, args.chapter,
-                       args.title, args.first, args.last, args.assets)
+            markers = initialize(args.path, args.out, args.format, args.book, args.chapter,
+                                 args.title, args.first, args.last, args.assets)
             result.update(status="needs_local_rules_and_translation")
+            if markers:
+                result.update(pdf_page_marker_only=markers)
         elif args.cmd == "verify":
             result.update(status="verified", receipt_sha256=verify(args.path, args.expected))
         elif args.cmd == "prepare":

@@ -4,5 +4,6 @@
 
 ### Sửa lỗi
 
+- #13: Khi phần chữ của trang PDF chỉ còn số trang, `init` nêu trang cần xem lại. `check` đưa cảnh báo vào bản đối chiếu; `release` yêu cầu xác nhận trước khi xuất. [Phạm vi](docs/format.md#khi-phần-chữ-của-trang-pdf-chỉ-còn-số-trang).
 - #5 (phần bản dịch): Chặn số và dấu (kể cả dấu sau số) bị chuyển khỏi thẻ `<sup>`/`<sub>`, kể cả khi chuỗi chữ số sau khi bỏ thẻ không đổi. Giữ phép kiểm tra đơn vị có số mũ như `cm²/s`. Không đổi định dạng v1. Xem [giới hạn kiểm tra](docs/format.md#chỉ-số-trên-và-dưới-trong-bản-dịch).
 - #4: Kiểm tra bản dịch và học liệu dùng chung các cụm giới hạn đứng trước số. Ví dụ, `up to 30 cm` khớp `tối đa 30 cm`; `not greater than 30 cm` không còn được dịch thành `lớn hơn 30 cm` mà không báo lỗi. Phần trích có số phải giữ nguyên giới hạn. Không đổi định dạng v1. Xem [phạm vi kiểm tra](docs/format.md#giới-hạn-đứng-ngay-trước-số).
