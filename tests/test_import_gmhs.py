@@ -234,6 +234,33 @@ class GMHSVisualTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.assert_cli_refused(batch, layout, "overlapping label placements")
 
+    def test_reject_unbound_graphic_bbox_before_staging_via_cli(self):
+        for where, box in (("region", [12, 425, 120, 442]), ("text_table", [15, 310, 80, 340]),
+                           ("unit", [15, 310, 80, 340]), ("region", []), ("unit", False)):
+            batch, layout = pair()
+            regions = layout["pages"][0]["regions"]
+            if where == "region":
+                regions.append(dict(id="loose", kind="figure", fig_num="Z", graphic_bbox=box))
+            elif where == "text_table":
+                regions[2]["graphic_bbox"] = box
+            else:
+                batch["units"][2]["graphic_bbox"] = box
+            with self.subTest(where=where, box=box):
+                self.assert_cli_refused(batch, layout, "unbound graphic_bbox")
+
+    def test_accept_plain_boxes_null_placeholders_and_ignore_unselected_regions(self):
+        batch, layout = pair()
+        box = [12, 425, 120, 442]
+        regions = layout["pages"][0]["regions"]
+        regions.append(dict(id="line", kind="divider", bbox=box))
+        regions[2]["graphic_bbox"] = None
+        batch["units"][2]["graphic_bbox"] = None
+        layout["pages"][1]["regions"] = [dict(id="loose", kind="figure", graphic_bbox=box)]
+        self.run_import(batch, layout)
+        side = decode((self.out / "gmhs-visual.json").read_bytes())
+        self.assertEqual(set(side["graphics"]), {"fig", "grid_title"})
+        self.assertEqual([p["page"] for p in side["pages"]], [3])
+
     def test_reject_rotated_tables_extra_rows_and_spans_via_cli(self):
         for location, value, diagnostic in (
                 ("graphic_region", {"rotated": True}, "rotated"),
