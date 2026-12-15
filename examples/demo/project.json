@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "book": "paper-demo",
+  "title": "Thử nghiệm mô hình giấy",
+  "source": "source.json",
+  "rules": "rules.json",
+  "expected_rule_groups": 2,
+  "translations": "translations.json",
+  "study": "drafts.json"
+}

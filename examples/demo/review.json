@@ -1,0 +1,10 @@
+{
+  "acknowledge": [
+    "F00001"
+  ],
+  "approve_book": true,
+  "approve_study": true,
+  "fingerprint": "da996d9ba80b18af988522da0192b5bf321a51d630b08795eaca446914891103",
+  "reviewer": "DEMO_ONLY",
+  "schema": 1
+}

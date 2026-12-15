@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "items": [
+    {
+      "id": "Q1",
+      "type": "mcq",
+      "segment_id": "a2",
+      "evidence": "Dấu xanh chỉ về bên trái.",
+      "stem": "Dấu xanh chỉ về đâu?",
+      "options": [
+        {
+          "text": "bên phải",
+          "rationale": "Đây là hướng ngược lại."
+        },
+        {
+          "text": "bên trái",
+          "rationale": "Đoạn mô tả hướng của dấu xanh ghi rõ bên trái."
+        },
+        {
+          "text": "phía trên",
+          "rationale": "Đoạn mô tả không nói dấu xanh chỉ lên."
+        },
+        {
+          "text": "phía dưới",
+          "rationale": "Đoạn mô tả không nói dấu xanh chỉ xuống."
+        }
+      ],
+      "answer": 2
+    },
+    {
+      "id": "F1",
+      "type": "flashcard",
+      "segment_id": "a2",
+      "evidence": "Dấu xanh chỉ về bên trái.",
+      "front": "Dấu xanh chỉ hướng nào?"
+    },
+    {
+      "id": "C1",
+      "type": "cloze",
+      "segment_id": "a2",
+      "evidence": "Dấu xanh chỉ về bên trái.",
+      "hide": "bên trái"
+    }
+  ]
+}

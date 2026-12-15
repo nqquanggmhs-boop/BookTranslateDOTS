@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "chapters": [
+    {
+      "id": "first",
+      "title": "Hướng và chiều dài",
+      "segments": [
+        {
+          "id": "a1",
+          "page": 1,
+          "kind": "heading",
+          "text": "A paper model"
+        },
+        {
+          "id": "a2",
+          "page": 1,
+          "kind": "paragraph",
+          "text": "The blue marker points to the left."
+        },
+        {
+          "id": "a3",
+          "page": 1,
+          "kind": "paragraph",
+          "text": "<em>Each strip</em> measures 12.5 cm."
+        },
+        {
+          "id": "a4",
+          "page": 2,
+          "kind": "paragraph",
+          "text": "Read the caption first, then compare the labels.",
+          "split_count": 1
+        },
+        {
+          "id": "a5",
+          "page": 2,
+          "kind": "table_cell",
+          "text": "Direction",
+          "table": "legend",
+          "row": 1,
+          "col": 1
+        },
+        {
+          "id": "a6",
+          "page": 2,
+          "kind": "table_cell",
+          "text": "Length",
+          "table": "legend",
+          "row": 1,
+          "col": 2
+        },
+        {
+          "id": "a7",
+          "page": 2,
+          "kind": "table_cell",
+          "text": "North",
+          "table": "legend",
+          "row": 2,
+          "col": 1
+        },
+        {
+          "id": "a8",
+          "page": 2,
+          "kind": "table_cell",
+          "text": "12.5 cm",
+          "table": "legend",
+          "row": 2,
+          "col": 2
+        }
+      ]
+    },
+    {
+      "id": "second",
+      "title": "Ký hiệu và chú thích",
+      "segments": [
+        {
+          "id": "b1",
+          "page": 3,
+          "kind": "heading",
+          "text": "Check the shapes"
+        },
+        {
+          "id": "b2",
+          "page": 3,
+          "kind": "caption",
+          "text": "A circular tile marks the origin."
+        },
+        {
+          "id": "b3",
+          "page": 4,
+          "kind": "reference",
+          "text": "Synthetic paper-model example, 2026."
+        }
+      ]
+    }
+  ]
+}

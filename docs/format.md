@@ -1,0 +1,81 @@
+# Hợp đồng dữ liệu v1
+
+## Luồng duy nhất
+
+```text
+Luka Markdown / GMHS batch / PDF text → init ┐
+                                             ├─ project.json + source.json
+Luka figure manifest + ảnh PNG / nhập tay ───┘
+  → prepare → translations.json → check ← glossary_rules.json + drafts.json (tuỳ chọn)
+  → proof.html + qa.json + review.json (chưa duyệt)
+  → release sau khi duyệt → reader.html + book.json + study/* + receipt.json → verify
+```
+
+`init` đã thực hiện bước tạo gói ban đầu, không cần chuẩn bị lại nếu chưa sửa nguồn. Đầu vào là UTF-8; JSON không chấp nhận khóa trùng, NaN hay Infinity. Các thành phần của dự án được đặt cạnh manifest, dùng tên ASCII đơn giản, không dùng đường dẫn tuyệt đối, URL, liên kết hoặc ổ mạng. Chỉ làm việc trên thư mục cục bộ riêng, ổn định, không cho quy trình khác sửa đồng thời. Tệp xuất kèm bản gốc, hình và quyết định duyệt; coi là tài liệu riêng tư.
+
+## 1. Manifest, chương và hình
+
+Ví dụ tối thiểu cho dự án biên soạn trực tiếp:
+
+```json
+{
+  "schema": 1,
+  "book": "sample",
+  "title": "Sách mẫu",
+  "source": "source.json",
+  "rules": "glossary_rules.json",
+  "translations": "translations.json"
+}
+```
+
+`source.json`:
+
+```json
+{
+  "schema": 1,
+  "chapters": [{
+    "id": "ch01",
+    "title": "Đọc bảng",
+    "segments": [
+      {"id": "s1", "page": 1, "kind": "heading", "text": "Reading a table"},
+      {"id": "s2", "page": 1, "kind": "table_cell", "table": "t1", "row": 1, "col": 1, "text": "12.5 cm"}
+    ]
+  }]
+}
+```
+
+- ID có 1–64 ký tự ASCII: chữ, số, gạch nối, gạch dưới; ký tự đầu là chữ hoặc số. ID đoạn không trùng trong toàn bộ sách. Trang, hàng, cột bắt đầu từ 1; trang trong chương không giảm. Mỗi vị trí bảng chỉ có một ô. Bảng chữ nhật liên tiếp trong một trang có lưới HTML; ô rời giữ nhãn hàng và cột.
+- Các loại: `heading`, `paragraph`, `caption`, `label`, `table_cell`, `reference`. Giữ nguyên tiếng Anh ở `reference`, không dùng mục này làm chứng cứ học liệu. `split_count` từ 1 đến 16 quy định số dấu `||SPLIT||` trong `vi`; không khai báo thì không được có dấu. Mỗi phần phải có chữ. Giữ thứ tự và cân bằng thẻ `em/strong/sub/sup/i/b` không có thuộc tính; HTML khác chỉ hiển thị như văn bản.
+- `caption` hoặc `label` có thể trỏ `"asset": "assets/a.png"`; hỗ trợ PNG/JPEG, kiểm tra chữ ký cơ bản, **không** giải mã toàn ảnh, xóa metadata hay dịch chữ nằm trong ảnh. `bbox` tùy chọn là `[x0,y0,x1,y1]`. Không tự suy đoán hệ tọa độ do người dùng cung cấp.
+- Để dùng hình Luka: sao chép **manifest đầy đủ trên đĩa**, không lấy bản stdout rút gọn. Đặt manifest bên cạnh PNG dưới `assets/`, khai báo `"luka_manifest":"assets/manifest.json"` ở gốc source và ghi đoạn `{"id":"cap1","kind":"caption","page":1,"figure":"fig_p1_1.png"}`. Chỉ staging hình được tham chiếu. Dùng caption đầy đủ, không thay bằng context. Nếu thiếu hoặc bị cắt, thêm `text` đã kiểm tra. Bản ghi giữ `bbox_space: normalized` cho box Luka. Không mở tệp từ trường pdf của manifest.
+- Giới hạn mỗi đợt: tệp source và manifest hình 16 MiB, tối đa 30.000 đoạn; 2.048 ảnh, 16 MiB/ảnh và 128 MiB tổng. Nên chia từng chương/đợt nhỏ và đối chiếu tất cả trang. Số trang trong báo cáo đếm cặp (chương, trang có đoạn), không phải tổng số trang in toàn sách.
+
+## 2. Bộ chuyển đổi nguồn cũ
+
+- **Luka Markdown:** mỗi khối `<!-- p:7 -->Text<!-- /p:7 -->` thành một đoạn. Trang kế tiếp phải liên tục. Không chấp nhận nội dung thừa ngoài khối. Markdown được giữ như văn bản, không tải URL, không tự tách nhãn hoặc hình.
+- **GMHS:** một tệp `batch_*_en.json` hoặc `batch_*_vi.json` mỗi lần, dùng `pages_1based`, `units[].uid/page/kind/en/vi`. `table_rows` tách `rows_en/rows_vi` thành ô có ID `uid-rNcM`. `figure_caption.image` dùng `assets/...`; truyền `--assets` trỏ đúng thư mục ảnh gốc. `split_needed` và `split_target_uids` chuyển thành số dấu ngắt bắt buộc, không tái dựng cột. Bảng đồ họa, ô rỗng/gộp, nhãn trục phức tạp, loại không biết, trang không có unit riêng phải rà và chuẩn hóa thủ công. Các gợi ý dàn trang của bộ cũ không được tái tạo hoặc dùng để chứng minh tính đầy đủ.
+- **PDF:** dùng `pypdf` riêng cho trang có lớp chữ, phạm vi 1-based tính cả hai đầu, tối đa 512 trang/lần, tối đa 256 MiB. Một đoạn cho mỗi trang, không tự đọc cột, phục hồi bảng, OCR hay lấy ảnh. Luôn đối chiếu với bản PDF gốc. Không dùng trình phân tích tài liệu cho tệp không đáng tin cậy. Trường `origin.input_sha256` ràng buộc lần nhập, không tự mở lại tài liệu gốc khi xuất.
+
+## 3. Dịch, thuật ngữ và QA
+
+```sh
+python -m booktranslate prepare ../local-book/project.json --out ../packet-02
+```
+
+Từng gói có `segments.json` để xem bối cảnh, tài nguyên cục bộ và tệp phản hồi theo tên `translations` của manifest. Gói không mang theo toàn bộ glossary hay học liệu. Giữ gói riêng tư. Điền trường `vi` rồi đặt đúng tệp phản hồi bên cạnh manifest; không thay tiêu đề hoặc xóa đoạn. Không tự ghép nếu hash nguồn, thứ tự, uid hoặc en khác. Gói mới để trống bản dịch, trừ reference. Không có máy dịch mặc định.
+
+Quy tắc tối thiểu: `{"traps":[{"hard_forbidden":["cụm thử bị chặn"],"context_warn":["cụm thử cần kiểm tra"]}]}`. Có thể đặt `"expected_rule_groups":36` trên manifest nếu dùng đúng bộ 36 nhóm; thay số cho phiên bản khác. Nếu không khai báo, không thể nhận ra tệp bị thiếu nhóm nhưng vẫn đúng cấu trúc.
+
+- `hard_forbidden` và `context_warn` nhận danh sách cụm từ, không phải regex. `forbidden` cũ là danh sách hoặc chuỗi phân cách bằng dấu phẩy, chấm phẩy, gạch chéo; nếu thuật ngữ chứa dấu gạch chéo, dùng danh sách literal. Bẫy cấm ưu tiên hơn cảnh báo trùng. Trường mô tả như `required`, `core_terms`, `roots`, `style_rules`, `inn_and_abbreviations` **không** tự suy diễn thành luật dịch. Không thay thế từ điển đầy đủ.
+- Mỗi đoạn và ô bảng so khớp biểu thức số, đơn vị, số lần xuất hiện và một số dấu so sánh. Đổi sai đơn vị không được tự quy đổi. Thứ tự thay đổi, cách viết mơ hồ hoặc đơn vị chưa biết có thể sinh cảnh báo. Đây là bộ phát hiện rủi ro hữu hạn, không chứng minh các lượng đã gắn đúng chủ thể. Phải kiểm tra chữ, phủ định, nhãn, ngữ cảnh, số liệu, tỷ lệ và định dạng bằng mắt.
+- Mọi lỗi phải sửa trước khi xuất. Người duyệt phải ghi chính xác ID của từng cảnh báo đã xét. Giữ nguyên manifest và tệp đang đối chiếu. Bất kỳ thay đổi nội dung có ảnh hưởng nào đều cần kiểm lại; đổi xuống dòng trong tệp nguồn, glossary, bản dịch hay học liệu có thể làm phê duyệt cũ mất hiệu lực.
+
+## 4. Học liệu và truy nguồn
+
+Ví dụ [drafts.json](../examples/demo/drafts.json). Mỗi mục cần ID duy nhất, loại, ID đoạn và bằng chứng nguyên văn từ `translation` (dấu ngắt thay bằng khoảng trắng). MCQ có trường `stem`, 4 lựa chọn phân biệt, lý do riêng `rationale` và đáp án `answer` từ 1 đến 4; lựa chọn đúng phải trích từ bằng chứng. Flashcard có `front`; mặt sau lấy thẳng từ bằng chứng. Cloze có `hide` xuất hiện một lần, sinh một khoảng trống `{{c1::...}}`. Quy tắc thuật ngữ chạy trên cả học liệu.
+
+Hệ thống không phán định đáp án đúng về chuyên môn, độ hợp lý của nhiễu hay diễn giải. Kiểm tra lý do từng phương án với nguồn. Mỗi mục xuất có sách, chương, trang, ID đoạn, băm của nguồn và trường `vi` nguyên trạng cùng tọa độ tài nguyên nếu có. Định dạng JSON riêng, không phải gói Anki, chuẩn NBME đã chứng nhận hay gói nạp trực tiếp vào ứng dụng.
+
+## 5. Toàn vẹn
+
+`check` trả 0 nếu đã sẵn sàng để duyệt, 1 nếu có lỗi QA kèm báo cáo, 2 khi đầu vào hoặc thao tác không hợp lệ. `release` trả 2 khi bị chặn, không tạo bản phát hành dở dang. Xuất vào thư mục mới, giữ riêng các bản cũ. `verify` so bản kê với tên và hash của tệp; đối thủ có thể sửa cả tệp lẫn biên nhận nếu cùng có quyền ghi. Lưu `receipt_sha256` ở chỗ độc lập và truyền `--expected` nếu cần phát hiện trường hợp này. Việc xác minh không thay thế duyệt y khoa hay chữ ký số.
