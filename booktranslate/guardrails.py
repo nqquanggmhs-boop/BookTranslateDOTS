@@ -147,7 +147,9 @@ _BASIS_HINT = re.compile(
     r"\s*\(?\s*(?:/|[%‰‱]|[a-z]{1,4}\s*/|(?:w|v|m|kl|tt|wt|vol|wv|vv|ww)\b"
     r"|by\s+(?:mass|volume|weight)\b)", re.I
 )
-_PER = re.compile(r"\s*(?:/|per\b|trên\b)")
+# Only connector words ignore case. SI unit symbols and standalone fractions
+# keep their own grammar; U+2044 has already been normalized to ASCII slash.
+_PER = re.compile(r"\s*(?:[/∕]|per\b|trên\b)", re.IGNORECASE)
 _NUMBER = re.compile(r"(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
 INLINE = re.compile(r"</?(?:em|strong|sup|sub|i|b)>")
 _SUPER = re.compile(r"[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+")

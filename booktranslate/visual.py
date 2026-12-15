@@ -149,7 +149,6 @@ def _retention(row: dict, key: str) -> None:
         value = re.sub(r"^A (?=[a-z])", "", value)
         return re.findall(r"[^\W\d_]+|[%‰‱°]", value.replace("µ", "μ"))
 
-    en, vi = tokens(row["text"]), tokens(row["translation"])
     units = _UNITS | {"%", "‰", "‱", "°"}
 
     before, before_rest = _visual_units(row["text"])
@@ -160,6 +159,9 @@ def _retention(row: dict, key: str) -> None:
         require(mark.findall(before_rest) == mark.findall(after_rest), f"{key}: changed visual marks")
     # Scientific abbreviations and symbols can be retained. This heuristic cannot
     # prove language, detect omitted OCR, or establish the meaning of a term.
+    # A connector in a recognized rate is not prose. It cannot supply
+    # the missing translation of a label or flag a unit-only axis as copied.
+    en, vi = tokens(before_rest), tokens(after_rest)
     words = {s.casefold() for s in en if len(s) > 1 and s.isascii()
              and s not in units and not (s.isupper() and len(s) <= 4)}
     if words:
