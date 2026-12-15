@@ -134,6 +134,8 @@ def _readback(data, size, pin, strokes, lines):
     width = []
     ops = page.get_contents().operations
     for i, (args, op) in enumerate(ops):
+        require(op not in {b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"},
+                "unexpected cell fill")
         if op == b"q":
             require(current is None, "unexpected nesting")
             current = []
@@ -184,7 +186,8 @@ def _render(table, rows, mode, names, pin):
         if angle:
             w, h = h, w
         matrix = _matrix(box, angle, size[1])
-        points, lines = _lines(row, names, w, h)
+        # Declared blanks keep the identical measured outline but emit no text.
+        points, lines = (None, []) if row.get("blank") else _lines(row, names, w, h)
         canvas.saveState()
         canvas.transform(*matrix)
         if row["role"] == "cell":
@@ -195,13 +198,14 @@ def _render(table, rows, mode, names, pin):
             canvas.setStrokeColorRGB(.35, .48, .50)
             canvas.rect(*_outline(w, h))
             strokes.append([*matrix, 0, 0, w, h])
-        canvas.setFillColorRGB(*((.05, .32, .32) if row["role"] == "title" else (.08, .13, .17)))
-        canvas.setFont(names["normal"], points)
-        y0 = h - 2 - 1.2*points
-        for i, line in enumerate(lines):
-            baseline = y0 - i*points*1.6
-            canvas.drawString(3, baseline, line)
-            text.append((line, matrix, baseline, points))
+        if lines:
+            canvas.setFillColorRGB(*((.05, .32, .32) if row["role"] == "title" else (.08, .13, .17)))
+            canvas.setFont(names["normal"], points)
+            y0 = h - 2 - 1.2*points
+            for i, line in enumerate(lines):
+                baseline = y0 - i*points*1.6
+                canvas.drawString(3, baseline, line)
+                text.append((line, matrix, baseline, points))
         canvas.restoreState()
         positions[row["id"]] = dict(bbox=box, rotated=angle, font_pt=points, lines=len(lines))
     canvas.save()
@@ -217,7 +221,10 @@ def prepare(batch, layout, grid, rules, glossary, geometry, parts, font):
         if page["page_num_1based"] == table["page"]:
             for reg in page["regions"]:
                 if reg["id"] == table["table"]:
-                    require("fill" not in reg, "review colored tables separately")
+                    # The legacy text-table exporter always writes this exact
+                    # default. Treat it as inert metadata, never as paint.
+                    require(reg.get("fill", "#ffffff") == "#ffffff",
+                            "review colored tables separately")
     raw = read(geometry)
     require(raw == encode(table), "geometry differs; rerun table_geometry")
     metadata, terms = read(parts), read(glossary)

@@ -44,9 +44,16 @@ python -m booktranslate.table_geometry batch.json --layout layout_manifest.json 
   **[hàng từ 0, cột từ 0, độ dài ≥ 2]**. Nếu lô có khai thông tin này, nó phải khớp.
   Chỉ ô neo chứa chữ. Ví dụ `[0, 1, 2]` ở `cell_colspans` gộp cột 2–3 ở dòng 1:
   chỉ có một bản dịch, ô thứ ba phải là `""` trong cả hai ngôn ngữ.
+- Chỉ khi đối chiếu nguồn thấy ô độc lập thực sự để trống, khai thêm
+  `blank_anchors` trong tệp đo, ví dụ `[[2, 1], [5, 4]]`. Tọa độ hàng và cột
+  tính từ 0, sắp xếp từ trên xuống rồi trái sang phải trong lưới đọc thẳng.
+  Mỗi tọa độ là một ô chưa gộp, có đúng chuỗi rỗng `""` cả trong nguồn lẫn
+  bản dịch. Ô bị phủ bởi ô gộp không được khai là ô trống. Không bỏ chữ hoặc
+  dùng dấu cách để đánh dấu. Nếu không có ô trống đã kiểm, bỏ hẳn trường này.
 - `cells` liệt kê mỗi ô neo một lần với `row` và `col` **từ 1**, `rowspan`,
   `colspan`, `upright_bbox` cục bộ và `bbox` trên trang gốc (gốc trên trái).
   `slots` trỏ từng vị trí lưới về ID ô neo, không sao chép chữ vào ô bị phủ.
+  Ô độc lập đã khai trống có ID riêng, khung đo riêng và `blank: true`.
 - Trên trang đang xét, mỗi phần bảng phải trỏ về đúng ID vùng bằng đuôi
   `_rows`, `_title` hoặc `_foot`. Không bỏ qua phần không xác định được bảng;
   số bảng đã khai không được trùng với vùng bảng khác trên cùng trang.
@@ -59,7 +66,7 @@ python -m booktranslate.table_geometry batch.json --layout layout_manifest.json 
   `needs_geometry_review`; không dùng kết quả để đánh dấu đã kiểm hình hay chuyên môn.
 
 Chỉ nhận một bảng văn bản đủ bản dịch, lưới tối đa 1.024 vị trí, khoảng cách
-cạnh ít nhất 1 điểm. Mã thoát 2 nếu có ô trống độc lập, bảng tiếp trang đã
+cạnh ít nhất 1 điểm. Mã thoát 2 nếu có ô trống chưa khai đúng, bảng tiếp trang đã
 đánh dấu, thông tin mâu thuẫn, ảnh, ký hiệu/đơn vị được kiểm phát hiện thay đổi
 hoặc hình học không hỗ trợ. Kiểm số, dấu, thuật ngữ có giới hạn như các bước
 QA văn bản và hình; không đoán nghĩa. Chưa nối bản đồ này với bộ dựng hai
