@@ -50,7 +50,7 @@ class _RasterSet:
 
 
 def render_reviewed(project: Path, run, plan, layout_sha, fonts, out, scope_pin,
-                    author, index: Path, pin: str):
+                    author, index: Path, pin: str, *, reflow_slots=None):
     """Replay each independent mask decision, then bind its index to both PDFs."""
     raw = read(index)
     require(digest(raw) == pin, "wrong label index SHA")
@@ -99,5 +99,6 @@ def render_reviewed(project: Path, run, plan, layout_sha, fonts, out, scope_pin,
         require(right - left <= 507, f"{uid}: would shrink raster labels in reflow")
         verified[uid] = trial, facts
     raster = _RasterSet(pin, font_sha, verified)
-    audit = _pair(run, plan, figures, plates, layout_sha, fonts, out, raw, raster)
+    audit = _pair(run, plan, figures, plates, layout_sha, fonts, out, raw, raster,
+                  reflow_slots=reflow_slots)
     return audit, raster

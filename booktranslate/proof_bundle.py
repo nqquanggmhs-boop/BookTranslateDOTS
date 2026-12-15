@@ -100,7 +100,7 @@ def _page_text(rows, figures, mode, raster=None):
     return _compact("".join(INLINE.sub("", t) for t in result + tail))
 
 
-def _check_placement(page, geometry, rows, mode):
+def _check_placement(page, geometry, rows, mode, num, reflow_slots):
     """Check actual plate matrices, not only image stream dimensions."""
     identity, stack, matrices = (1., 1., 0., 0.), [], []
     state = identity
@@ -127,13 +127,20 @@ def _check_placement(page, geometry, rows, mode):
             expected = (width, height, left, geometry["size"][1] - bottom)
         else:
             scale = min(1., 507 / width)
-            expected = (width * scale, height * scale, (595 - width * scale) / 2, y)
+            require(reflow_slots is not None and row["id"] in reflow_slots,
+                    "missing reflow plate slot")
+            slot_page, sx, sy, sw, sh = reflow_slots[row["id"]]
+            require(slot_page == num, "reflow plate page differs")
+            require((sw, sh, sx) == (width * scale, height * scale, (595 - width * scale) / 2),
+                    "reflow slot differs from measured layout")
+            expected = (sw, sh, sx, 842 - sy - sh)
             require(49.99 <= y and y + h <= 792.01, "plate outside reflow content")
         require(all(abs(a - b) < .01 for a, b in zip((w, h, x, y), expected)),
                 "actual plate geometry differs")
 
 
-def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict, raster=None) -> dict:
+def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict, raster=None,
+              *, reflow_slots=None) -> dict:
     """Only open local renderer output; no arbitrary PDF inputs."""
     from PIL import Image
     from pypdf import PdfReader
@@ -175,7 +182,7 @@ def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict, raste
             require(_compact(page.extract_text()) == prefix + _page_text(group, figures, mode, raster),
                     f"{mode} page {num}: extracted text/order differs; inspect page")
             expected_plates = [r for r in group if r["id"] in figures]
-            _check_placement(page, geometry, expected_plates, mode)
+            _check_placement(page, geometry, expected_plates, mode, num, reflow_slots)
             images = list(page.images)
             require(len(images) == len(expected_plates), f"{mode} page {num}: image count differs")
             for row, actual in zip(expected_plates, images, strict=True):
@@ -232,19 +239,21 @@ def build(project, layout, fonts, out, scope, expected, masks=None,
     with publish(out) as stage:
         proof = stage / "proofs"
         raster = None
+        reflow_slots = {}  # Ephemeral: no changes to the pinned audit or receipt formats.
         if label_reviews is None:
-            audit = render(project, layout, fonts, proof, masks)
+            audit = render(project, layout, fonts, proof, masks, reflow_slots=reflow_slots)
         else:
             from .mask_proofs import render_reviewed
             audit, raster = render_reviewed(project, run, plan, digest(read(layout)), fonts,
-                                            proof, expected, author, label_reviews, label_pin)
+                                            proof, expected, author, label_reviews, label_pin,
+                                            reflow_slots=reflow_slots)
         require(digest(read(layout)) == audit["layout_sha256"]
                 and encode(plan) == encode(decode(read(layout))), "measured plan changed")
         mask = decode(read(proof / "mask-reviews.json")) if masks else None
         if mask:
             require(_identity(mask["prepared_by"]) == author,
                     "mask and layout preparers differ")
-        result = _readback(proof, run, plan, mask, audit, raster)
+        result = _readback(proof, run, plan, mask, audit, raster, reflow_slots=reflow_slots)
         # Both reviewers sign the same reconciled scope and the actual proof bytes.
         # Only after checking the signed envelope may v1 consume its unchanged schema.
         binding = dict(coverage_sha256=expected, glossary_sha256=trusted["inventory"]["glossary_sha256"],

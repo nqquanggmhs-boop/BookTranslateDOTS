@@ -218,7 +218,8 @@ def _key(row):
     return row["text"] + " : " + row["translation"]
 
 
-def _both(run, layout, plates, names, audit, review_sha, observed_masks, raster=None):
+def _both(run, layout, plates, names, audit, review_sha, observed_masks, raster=None,
+          *, reflow_slots=None):
     fixed, flow = (_Proof(mode, names, audit) for mode in ("original", "reflow"))
     if review_sha is not None:
         for proof in (fixed, flow):
@@ -272,7 +273,15 @@ def _both(run, layout, plates, names, audit, review_sha, observed_masks, raster=
                     art_height = (b-y)*scale + 6
                 top = flow.reserve(art_height + sum(block[1] for _, block in content), number)
                 if art_height:
-                    flow.image(image, spec, labels, (595 - (r-x)*scale)/2, top, scale, localized)
+                    plate_w, plate_h = (r-x)*scale, (b-y)*scale
+                    left = (595 - plate_w) / 2
+                    if reflow_slots is not None:
+                        # reserve() may have advanced to a new page. Keep its slot
+                        # independent of the draw call and the output PDF bytes.
+                        uid = row["id"]
+                        require(uid not in reflow_slots, "duplicate reflow plate slot")
+                        reflow_slots[uid] = (flow.canvas.getPageNumber(), left, top, plate_w, plate_h)
+                    flow.image(image, spec, labels, left, top, scale, localized)
                     image.close()
                     top += art_height
                 for item, block in content:
@@ -355,17 +364,19 @@ def inspect_masks(project: Path, layout: Path, out: Path) -> dict:
 
 
 def render(project: Path, layout: Path, fonts: dict[str, Path], out: Path,
-           mask_reviews: Path | None = None) -> dict:
+           mask_reviews: Path | None = None, *, reflow_slots=None) -> dict:
     run, plan, figures, plates, layout_sha = _project_plan(project, layout)
     review_raw = read(mask_reviews) if mask_reviews is not None else None
     direct = any(f["policy"] == "tier1" for f in figures.values())
     require(not direct or review_raw is not None,
             "Tier 1 requires independent mask review; run --inspect-masks")
     require(direct or review_raw is None, "no Tier 1 masks to review")
-    return _pair(run, plan, figures, plates, layout_sha, fonts, out, review_raw)
+    return _pair(run, plan, figures, plates, layout_sha, fonts, out, review_raw,
+                 reflow_slots=reflow_slots)
 
 
-def _pair(run, plan, figures, plates, layout_sha, fonts, out, review_raw, raster=None):
+def _pair(run, plan, figures, plates, layout_sha, fonts, out, review_raw, raster=None,
+          *, reflow_slots=None):
     _dependencies()
     buffers = {key: read(path, 16 * 1024 * 1024) for key, path in fonts.items()}
     audit = {"schema": 1, "fingerprint": run.report["fingerprint"], "layout_sha256": layout_sha,
@@ -376,7 +387,8 @@ def _pair(run, plan, figures, plates, layout_sha, fonts, out, review_raw, raster
     review_sha = digest(review_raw) if review_raw is not None else None
     if raster is not None:
         require(audit["fonts"]["normal"] == raster.font_sha256, "label font changed")
-    files = _both(run, plan, plates, _font_names(buffers), audit, review_sha, observed_masks, raster)
+    files = _both(run, plan, plates, _font_names(buffers), audit, review_sha, observed_masks,
+                  raster, reflow_slots=reflow_slots)
     if raster is not None:
         files["label-reviews.json"] = review_raw
     elif review_raw is not None:

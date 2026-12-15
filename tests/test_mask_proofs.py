@@ -108,6 +108,11 @@ class RasterProofs(unittest.TestCase):
             page, = doc.pages
             self.assertIn("Mô hình giấy.", page.extract_text())
             self.assertNotIn("Mặt", page.extract_text())  # no duplicate label paint
+            if mode == "reflow":
+                # A 240 × 120 pt plate centered 50 pt below the top of an 842 pt sheet.
+                transforms = [tuple(map(float, args)) for args, op in page.get_contents().operations
+                              if op == b"cm"]
+                self.assertIn((240, 0, 0, 120, 177.5, 672), transforms)
             embedded, = page.images
             with Image.open(self.figure / "preview/candidate.png") as exact:
                 self.assertEqual(embedded.image.size, (1200, 600))
@@ -198,6 +203,21 @@ class RasterProofs(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, reason):
                     build(**self.args, out=self.out)
                 self.assertFalse(self.out.exists())
+
+    def test_in_bounds_reflow_shift_aborts_both_outputs(self):
+        from booktranslate.render_proofs import _Proof
+        draw = _Proof.image
+
+        def shifted(proof, image, spec, labels, x, y, scale, raster=False):
+            if proof.mode == "reflow":
+                y += 20  # Still inside the content area, but crosses the caption.
+            return draw(proof, image, spec, labels, x, y, scale, raster)
+
+        with patch.object(_Proof, "image", shifted):
+            with self.assertRaisesRegex(ValueError, "actual plate geometry differs"):
+                build(**self.args, out=self.out)
+        self.assertFalse(self.out.exists())
+        self.assertFalse(any(self.root.glob(".booktranslate-*")))
 
     def test_default_renderer_does_not_fall_back(self):
         cmd = [self.project, "--layout", self.layout, "--out", self.out]

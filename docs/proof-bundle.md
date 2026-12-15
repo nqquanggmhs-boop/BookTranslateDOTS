@@ -75,6 +75,8 @@ python -m booktranslate verify inspected/v1 --expected SHA_RECEIPT
 
 Hai băm `visual_sha256` và `editorial_sha256` trong `summary.json` chỉ đúng hai phiếu đã ghim. Để tương thích, sau khi kiểm phạm vi, lệnh tách phần lõi theo định dạng cũ vào `visual-core.json` (băm trong `visual/visual-evidence.json`) và `v1/review.json`. Bản thân biên nhận v1 không chứng minh đã duyệt phạm vi; giữ riêng cả phiếu đã ghim và băm của `summary.json`.
 
+Với bản dàn lại, lệnh ghi nhớ trang và khung dành cho từng hình trước khi vẽ. Khi mở lại PDF, nếu hình lệch khung dù vẫn nằm trong lề, lệnh dừng và không lưu bản nào.
+
 Lệnh dựng lại hai PDF rồi kiểm lại băm, ánh xạ, thứ tự chữ có thể trích xuất, số trang thực, vị trí ảnh, kích thước và điểm ảnh trước khi ghi kết quả. `local_reviews_recorded` ghi nhận đối chiếu **trên máy**; lấy `SHA_RECEIPT` từ `v1_receipt_sha256` trong `summary.json` và giữ độc lập. PDF vẫn mang dấu bản đối chiếu, không phải gói phát hành. Lỗi trả mã khác 0; chọn thư mục mới khi chạy lại. Thay đổi bản dịch, chú giải, vùng đo hay tài nguyên thì phải tạo lại bằng chứng.
 
 ## Giới hạn và kiểm thử
