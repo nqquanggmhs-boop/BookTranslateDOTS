@@ -347,6 +347,40 @@ class Workflow(unittest.TestCase):
                     self.assertIn(expected, self.cli(*args, "--out", out, code=2))
                     self.assertFalse(out.exists())
 
+    def test_caseless_unicode_and_latin_optional_marks_block_cli(self):
+        question = obj(self.drafts)["items"][0]
+        for index, (left, right) in enumerate([
+            # Greek iota subscript changes into a letter under case folding.
+            ("Ký hiệu \u1fb3\u0323", "Ký hiệu \u03b1\u0323\u0345"),
+            ("bên trái\u034f", "phía trên"),
+            ("bên trái\ufe0f", "phía trên"),
+            ("bên tra<i></i>\u034f\u0301i", "phía trên"),
+            ("bên trái\U000e0100", "phía trên"),
+            ("\u034fbên trái", "phía trên"),
+            ("Ký hiệu K\ufe0f", "Ký hiệu K"),
+        ]):
+            question["options"][0]["text"], question["options"][2]["text"] = left, right
+            self.drafts.write_bytes(encode({"schema": 1, "items": [question]}))
+            for args in (("check", self.path), ("release", self.path, "--review", self.approval)):
+                with self.subTest(index=index, action=args[0]):
+                    out = self.temp / f"{args[0]}-{index}"
+                    self.assertIn("Q1: duplicate options", self.cli(*args, "--out", out, code=2))
+                    self.assertFalse(out.exists())
+
+    def test_empty_study_text_after_projection_is_not_an_option_or_prompt(self):
+        question, flash, _ = obj(self.drafts)["items"]
+        for index, empty in enumerate(("<i></i>", "\u034f\ufe0f", "<sup>\ufe0f </sup>", "<B>\u034f</b>")):
+            with_empty_option = deepcopy(question)
+            with_empty_option["options"][0]["text"] = empty
+            for item, error in [(with_empty_option, "Q1: empty option after comparison"),
+                                (dict(question, stem=empty), "Q1: empty prompt after comparison"),
+                                (dict(flash, front=empty), "F1: empty prompt after comparison")]:
+                self.drafts.write_bytes(encode({"schema": 1, "items": [item]}))
+                with self.subTest(empty=empty, kind=item["type"], error=error):
+                    out = self.temp / f"{index}-{item['type']}-{'option' if item is with_empty_option else 'prompt'}"
+                    self.assertIn(error, self.cli("check", self.path, "--out", out, code=2))
+                    self.assertFalse(out.exists())
+
     def test_duplicate_keys_do_not_relax_quotes(self):
         question, flash, cloze = obj(self.drafts)["items"]
         question["options"][1]["text"] = normalize("NFD", "bên trái")
@@ -370,6 +404,9 @@ class Workflow(unittest.TestCase):
             [normalize("NFD", "bên trải"), "bên trái", "−5 cm", "+5 cm"],
             ["X2", "bên trái", "X<sup>2</sup>", "X<sub>2</sub>"],
             ["2 cm²", "bên trái", "2 cm2", "2 mm²"],
+            ["†", "bên trái", "\u271d\ufe0e", "\u271d\ufe0f"],
+            ["✈\ufe0e", "bên trái", "✈\ufe0f", "✈"],
+            ["\u4fae\ufe00", "bên trái", "\u4fae\ufe01", "\u4fae"],
         ]):
             with self.subTest(labels=labels):
                 for option, label in zip(question["options"], labels, strict=True):
