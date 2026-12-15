@@ -83,6 +83,12 @@ Khi trích nội dung **có chữ số** làm chứng cứ, đáp án đúng c�
 
 Đây là danh sách cụm từ cố định, không phải bộ phân tích phủ định. Người duyệt vẫn cần so câu gốc, nhất là với dạng động từ như `do not exceed`, phần trích không có chữ số, chữ có dấu tách rời hoặc thẻ định dạng xen giữa cụm.
 
+### Chỉ số trên và dưới trong bản dịch
+
+Với `<sup>` hoặc `<sub>` chứa số, giữ cơ số, dấu và từng chữ số trong đúng vùng. Ví dụ `10<sup>3</sup> cm` không được biến thành `10<sup></sup>3 cm` hoặc `1<sup>03</sup> cm`. Dấu sau chữ số cũng thuộc chỉ số: `X<sup>2+</sup>` không được biến thành `X<sup>2</sup>+`. Không đặt `||SPLIT||` giữa cơ số và chỉ số, hay trong chỉ số. Khi phát hiện thay đổi này, `check` báo lỗi `numeric_script` và `release` không xuất. Đổi dấu thập phân từ chấm sang phẩy hoặc dùng dấu trừ Unicode tương đương vẫn được phép. Kiểm tra không viết lại thẻ hoặc dữ liệu gốc.
+
+Đổi thứ tự các lượng không gắn với chỉ số trong cùng vùng vẫn có thể báo `number_order`. Số liền nhau, chẳng hạn cơ số và số mũ, có thể báo `numeric_ambiguous` dù các chỉ số khớp; hãy đối chiếu công thức trước khi xác nhận. Đây không phải bộ giải toán, không xác định được biến hoặc nhãn đúng theo ngữ cảnh. Kiểm tra này áp dụng cho bản dịch, chưa cho ranh giới trích dẫn học liệu có thẻ.
+
 ## 4. Học liệu và truy nguồn
 
 Ví dụ [drafts.json](../examples/demo/drafts.json). Mỗi mục cần ID duy nhất, loại, ID đoạn và bằng chứng nguyên văn từ `translation` (dấu ngắt thay bằng khoảng trắng). MCQ có trường `stem`, 4 lựa chọn phân biệt, lý do riêng `rationale` và đáp án `answer` từ 1 đến 4; lựa chọn đúng phải trích từ bằng chứng. Flashcard có `front`; mặt sau lấy thẳng từ bằng chứng. Cloze có `hide` xuất hiện một lần, sinh một khoảng trống `{{c1::...}}`. Quy tắc thuật ngữ chạy trên cả học liệu.

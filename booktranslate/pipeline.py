@@ -1,18 +1,21 @@
 """A single source snapshot feeds a local bilingual proof, reader and study exports."""
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 import re
 
 from . import __version__, study
-from .guardrails import Rules, check_text, parse_rules
+from .guardrails import Rules, _NAMES, _numbers, check_text, parse_rules
 from .intake import load_source
 from .storage import (decode, digest, encode, fields, filename, fingerprint,
                       identifier, plain, read, require, version)
 
 SPLIT = "||SPLIT||"
 INLINE = re.compile(r"</?(?:em|strong|sup|sub|i|b)>")
+SCRIPT_TAGS = {"<sup>", "</sup>", "<sub>", "</sub>"}
+SCRIPT_UNIT = re.compile(rf"(?<![^\W\d_])(?:{_NAMES})$")
 WIRE_VERSION = "booktranslate:" + __version__
 
 
@@ -25,6 +28,50 @@ def _inline(text: str) -> tuple[list[str], bool]:
         else:
             stack.append(token[1:-1])
     return tokens, not stack
+
+
+def _script_view(text: str) -> tuple[list, str]:
+    """Keep positional numeric evidence for each ordered sup/sub region.
+
+    Call only on balanced matching tags. Remove emphasis first: it can
+    legitimately split a number. Never modify the source or response.
+    """
+    text = INLINE.sub(lambda m: m[0] if m[0] in SCRIPT_TAGS else "", text)
+    parts = re.split(r"(</?su[bp]>)", text)
+    profile, view = [], []
+    depth, active = 0, False
+    for i in range(0, len(parts), 2):
+        if i:
+            depth += -1 if parts[i - 1].startswith("</") else 1
+        region = parts[i].replace(SPLIT, " ")
+        numbers, _ = _numbers(region)
+        if depth:
+            # The numeric tokenizer associates signs with the next number;
+            # pin suffixes too, including a sign isolated by a nested tag.
+            compact = "".join(region.replace("−", "-").split())
+            marks = "".join(c for c in compact if c.isdigit() or c in "+-±∓⁺⁻₊₋")
+            if not numbers and marks != compact:  # e.g. a hyphen in a note
+                marks = ""
+            active |= bool(numbers or marks)
+            split = SPLIT in parts[i] or parts[i - 2].rstrip().endswith(SPLIT)
+            profile.append((numbers, marks, split))
+        else:
+            # Reordering unrelated quantities in one region remains a warning.
+            tail = region.rstrip()
+            attached = i + 1 < len(parts) and (tail[-1:].isdigit() or SCRIPT_UNIT.search(tail))
+            profile.append((Counter(numbers), numbers[-1] if numbers and attached else None))
+
+        # Don't fuse adjacent digits. Retain unit powers in rates (cm^2/s)
+        # and other unit names that span a subscript boundary.
+        previous = parts[i - 2].rstrip() if i else ""
+        if i and parts[i - 1] == "<sup>" and SCRIPT_UNIT.search(previous) and (
+                power := re.fullmatch(r"([+−-]?)\s*(\d+)", region.strip())):
+            view[-1] = view[-1].rstrip()
+            region = "^" + power[1] + power[2]
+        elif previous[-1:].isdigit() and region.lstrip()[:1].isdigit():
+            view.append(" ")
+        view.append(region)
+    return (profile if active else []), "".join(view)
 
 
 def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
@@ -43,12 +90,20 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
         error("split", "Wrong number of split markers or empty fragment.")
     original, good_original = _inline(source)
     translated, good_translation = _inline(vi)
+    numeric_text = None
     if original != translated or not good_original or not good_translation:
         error("inline_tags", "Restore balanced inline tags and their original order.")
+    elif any(tag in SCRIPT_TAGS for tag in original):
+        before, en_view = _script_view(source)
+        after, vi_view = _script_view(vi)
+        if before != after:
+            error("numeric_script", "Restore numbers and signs in their original sup/sub regions.")
+        if before or after:
+            numeric_text = en_view, vi_view
     clean_en = INLINE.sub("", source).strip()
     clean_vi = INLINE.sub("", vi.replace(SPLIT, " ")).strip()
     require(clean_en and clean_vi, "segment without usable text")
-    problems.extend(check_text(clean_en, clean_vi, rules))
+    problems.extend(check_text(clean_en, clean_vi, rules, numeric_text=numeric_text))
     if clean_en.casefold() == clean_vi.casefold() and re.search("[a-zA-Z]", clean_en):
         problems.append({"severity": "warning", "code": "unchanged",
                          "message": "Confirm intentional retention of source text."})

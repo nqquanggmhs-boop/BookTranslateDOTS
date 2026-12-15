@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 from booktranslate.__main__ import main
 from booktranslate.export import release_files
-from booktranslate.pipeline import assess, load_project
+from booktranslate.guardrails import parse_rules
+from booktranslate.pipeline import _qa, assess, load_project
 from booktranslate.storage import digest, encode, publish
 from booktranslate.study import _whole_quote
 from tests.test_intake import tiny_png
@@ -164,6 +165,118 @@ class Workflow(unittest.TestCase):
         meta = self.cli("check", self.path, "--out", self.out, code=1)
         self.assertEqual(meta["status"], "blocked")
         self.assertFalse((self.out / "book.json").exists())
+
+    def test_script_numbers_preserve_order_role_and_sign(self):
+        for original, changed in [
+            ("10<sup>3</sup> cm", "10<sup></sup>3 cm"),
+            ("10<sup>3</sup> cm", "1<sup>03</sup> cm"),
+            ("10<sup>3</sup> cm", "10<sup>−3</sup> cm"),
+            ("X<sup>2+</sup>", "X<sup>2</sup>+"),
+            ("X<sup>2+</sup>", "X+<sup>2</sup>"),
+            ("X<sup>2</sup>+", "X<sup>2+</sup>"),
+            ("X<sub>2+</sub>", "X<sub>2</sub>"),
+            ("X<sup>2−</sup>", "X<sup>2+</sup>"),
+            ("X<sup>2±</sup>", "X<sup>±2</sup>"),
+            ("X<sub>2<em>+</em></sub>", "X<sub>2<em></em></sub>+"),
+            ("X<sup>2<sub>3</sub>+</sup>", "X<sup>2<sub>3</sub></sup>+"),
+            ("2<sup>+</sup>", "2<sup></sup>+"),
+            ("10<sup>−3</sup> cm", "10−<sup>3</sup> cm"),
+            ("X<sub>0</sub>0", "X0<sub>0</sub>"),
+            ("X<sub>2</sub>", "X<sub></sub>2"),
+            ("X<sub>0</sub>0", "X<sub>00</sub>"),
+            ("2<sup>3</sup> 3", "2 3<sup>3</sup>"),
+            ("X<sub>2</sub> Y<sub>3</sub>", "X<sub>3</sub> Y<sub>2</sub>"),
+            ("X<sub>2</sub> Y<sup>3</sup>", "X<sub>3</sub> Y<sup>2</sup>"),
+            ("10<sup><em>3</em></sup> cm", "10<sup><em></em></sup>3 cm"),
+            ("10<sup>2<sub>3</sub></sup>", "10<sup>23<sub></sub></sup>"),
+        ]:
+            with self.subTest(original=original, changed=changed):
+                self.assertIn("numeric_script", self.script_errors(original, changed))
+
+    def script_errors(self, original, target, **options):
+        unit = dict(kind="paragraph", text=f"Paper: {original}.", **options)
+        rules = parse_rules((self.directory / "rules.json").read_bytes())
+        return [p["code"] for p in _qa(unit, f"Giấy: {target}.", rules)
+                if p["severity"] == "error"]
+
+    def test_script_numbers_keep_other_checks_and_allow_translation(self):
+        for original, target in [
+            ("10<sup>3</sup> cm", "10 <sup> 3 </sup> cm"),
+            ("1.5<sup>−3</sup> cm", "1,5<sup>- 3</sup> cm"),
+            ("A<sub>+1.5</sub>", "A<sub> +1,5 </sub>"),
+            ("X<sup>2−</sup>", "X<sup> 2 - </sup>"),
+            ("X<sub>2<em>+</em></sub>", "X<sub> 2 +<em></em></sub>"),
+            ("2<sup>+</sup>", "2<sup> + </sup>"),
+            ("X<sup>See end-note</sup>", "X<sup>Xem ghi chú</sup>"),
+            ("10<sup><b>−3</b></sup> cm", "10<sup><b>-3</b></sup> cm"),
+            ("2.5 cm<sup>2</sup>", "2,5 cm<sup>2</sup>"),
+            ("X<sup>See note</sup> 1 cm", "1 cm X<sup>Xem ghi chú</sup>"),
+            ("<em>12</em> cm", "1<em>2</em> cm"),
+        ]:
+            with self.subTest(original=original, target=target):
+                self.assertEqual(self.script_errors(original, target), [])
+        self.assertIn("numeric_mismatch",
+                      self.script_errors("10<sup>3</sup> cm", "10<sup>3</sup> mm"))
+        self.assertIn("numeric_mismatch", self.script_errors(
+            "3 cm<sup>2</sup>/s", "3 cm<sup>2</sup>/min"))
+        self.assertIn("numeric_mismatch", self.script_errors(
+            "3cm<sup>2</sup>/s", "3cm<sup>2</sup>/min"))
+        self.assertIn("hard_forbidden", self.script_errors(
+            "Paper <sup>2</sup>", "Thuật ngữ cấm thử nghiệm <sup>2</sup>"))
+        self.assertIn("inline_tags", self.script_errors("10<sup>3</sup>", "10<sub>3</sub>"))
+        self.assertIn("numeric_script", self.script_errors(
+            "10<sup>3</sup> cm", "10<sup>3||SPLIT||</sup> cm", split_count=1))
+        self.assertIn("numeric_script", self.script_errors(
+            "10<sup>3</sup> cm", "10||SPLIT||<sup>3</sup> cm", split_count=1))
+        self.assertEqual(self.script_errors(
+            "Read 10<sup>3</sup> cm", "Đọc||SPLIT||10<sup>3</sup> cm", split_count=1), [])
+
+    def test_script_numbers_only_pin_the_attached_base_within_a_region(self):
+        rules = parse_rules((self.directory / "rules.json").read_bytes())
+        for en, vi in [
+            ("Use 5 cm and 10 cm. Tile X<sup>2</sup>.", "Dùng 10 cm và 5 cm. Ô X<sup>2</sup>."),
+            ("A<sup>1</sup> then 2 cm and 3 cm.", "A<sup>1</sup> rồi 3 cm và 2 cm."),
+        ]:
+            with self.subTest(en=en):
+                issues = _qa(dict(kind="paragraph", text=en), vi, rules)
+                self.assertFalse(any(p["severity"] == "error" for p in issues))
+                self.assertIn("number_order", [p["code"] for p in issues])
+        self.assertIn("numeric_script", self.script_errors(
+            "2 cm and 3 cm<sup>2</sup>", "3 cm và 2 cm<sup>2</sup>"))
+
+    def test_cli_blocks_moved_exponent_even_after_manual_decision(self):
+        self.check_script_gate("Length: 10<sup>3</sup> cm.", "Chiều dài: 10<sup></sup>3 cm.",
+                               "Chiều dài: 10<sup>3</sup> cm.")
+
+    def test_cli_blocks_moved_suffix_even_after_manual_decision(self):
+        self.check_script_gate("Paper: Label <sup>2+</sup>.", "Giấy: Nhãn <sup>2</sup>+.",
+                               "Giấy: Nhãn <sup>2+</sup>.")
+
+    def check_script_gate(self, original, misplaced, corrected):
+        path = self.directory / "source.json"
+        source = obj(path)
+        source["chapters"][0]["segments"][2]["text"] = original
+        path.write_bytes(encode(source))
+        values = {u["uid"]: u["vi"] for u in obj(self.translations)["units"]}
+        values["a3"] = misplaced
+        packet = load_project(self.path)
+        self.translations.write_bytes(encode(packet.packet(values)))
+        proof = self.temp / "proof"
+        self.cli("check", self.path, "--out", proof, code=1)
+        self.assertIn("numeric_script", [p["code"] for p in obj(proof / "qa.json")["findings"]])
+        self.approval.write_bytes(encode(self.decide()))
+        self.assertIn("QA failed", self.cli("release", self.path, "--review", self.approval,
+                                            "--out", self.out, code=2))
+        self.assertFalse(self.out.exists())
+
+        values["a3"] = corrected
+        self.translations.write_bytes(encode(packet.packet(values)))
+        self.cli("check", self.path, "--out", self.temp / "corrected")
+        self.cli("release", self.path, "--review", self.approval, "--out", self.out, code=2)
+        self.approval.write_bytes(encode(self.decide()))
+        info = self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+        self.cli("verify", self.out, "--expected", info["receipt_sha256"])
+        self.assertEqual(obj(self.out / "book.json")["segments"][2]["vi"], values["a3"])
 
     def test_missing_extra_duplicate_reordered_stale_units_fail(self):
         raw = obj(self.translations)
