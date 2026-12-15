@@ -215,12 +215,16 @@ def _pinned(path, pin):
 
 def build(project, layout, fonts, out, scope, expected, masks=None,
           editorial=None, editorial_pin=None, review=None, visual_pin=None,
-          label_reviews=None, label_pin=None):
+          label_reviews=None, label_pin=None, *, vector_source=None, vector_pin=None):
     """Build an unsigned preview or regenerate both proofs before a sealed export."""
     require((label_reviews is None) == (label_pin is None) and not (label_reviews and masks),
             "pair --label-reviews and --label-pin instead of --mask-reviews")
     decision = (editorial, editorial_pin, review, visual_pin)
     signing = any(x is not None for x in decision)
+    if vector_source is not None or vector_pin is not None:
+        require(vector_source is not None and vector_pin and label_reviews is not None,
+                "pair --vector-source and --vector-pin with --label-reviews and --label-pin")
+        require(not signing, "vector proofs require separate final review; proof only")
     require(not signing or all(decision), "need both reviews and independent SHA values")
     run = assess(project)
     plan = decode(read(layout))
@@ -246,7 +250,8 @@ def build(project, layout, fonts, out, scope, expected, masks=None,
             from .mask_proofs import render_reviewed
             audit, raster = render_reviewed(project, run, plan, digest(read(layout)), fonts,
                                             proof, expected, author, label_reviews, label_pin,
-                                            reflow_slots=reflow_slots)
+                                            reflow_slots=reflow_slots, vector_source=vector_source,
+                                            vector_pin=vector_pin)
         require(digest(read(layout)) == audit["layout_sha256"]
                 and encode(plan) == encode(decode(read(layout))), "measured plan changed")
         mask = decode(read(proof / "mask-reviews.json")) if masks else None
@@ -261,6 +266,10 @@ def build(project, layout, fonts, out, scope, expected, masks=None,
                        audit_sha256=digest(read(proof / "layout-audit.json")))
         if raster is not None:
             binding["label_reviews_sha256"] = label_pin
+        if vector_source is not None:
+            require(raster.vectors and digest(read(vector_source, 256 * 1024 * 1024)) == vector_pin,
+                    "vector proof evidence missing or source changed")
+            binding["vector_proofs"] = dict(source_pdf_sha256=vector_pin, figures=raster.vectors)
         core_path = core_pin = None
         if signing:
             for signed in (book, form):
@@ -306,9 +315,9 @@ def main(argv=None):
     cli.add_argument("--out", type=Path, required=True)
     cli.add_argument("--census-only", action="store_true")
     for key in ("coverage", "font", "italic", "bold", "bold-italic", "mask-reviews",
-                "editorial", "review", "label-reviews"):
+                "editorial", "review", "label-reviews", "vector-source"):
         cli.add_argument("--" + key, type=Path)
-    for key in ("expected", "editorial-pin", "visual-pin", "label-pin"):
+    for key in ("expected", "editorial-pin", "visual-pin", "label-pin", "vector-pin"):
         cli.add_argument("--" + key)
     args = cli.parse_args(argv)
     try:
@@ -317,7 +326,7 @@ def main(argv=None):
         if args.census_only:
             require(not any(fonts.values()) and not any((args.coverage, args.expected,
                     args.mask_reviews, args.editorial, args.editorial_pin, args.review,
-                    args.visual_pin, args.label_reviews, args.label_pin)),
+                    args.visual_pin, args.label_reviews, args.label_pin, args.vector_source, args.vector_pin)),
                     "census only accepts project, layout and out")
             inventory = coverage(assess(args.project), args.project, decode(read(args.layout)))
             snapshot = dict(inventory=inventory, prepared_by="", reviewer="",
@@ -331,8 +340,10 @@ def main(argv=None):
             result = build(args.project, args.layout, {k: v for k, v in fonts.items() if v}, args.out,
                            args.coverage, args.expected, args.mask_reviews,
                            args.editorial, args.editorial_pin, args.review, args.visual_pin,
-                           args.label_reviews, args.label_pin)
-    except (ValueError, ImportError, OSError, OverflowError, RecursionError, TypeError, KeyError) as exc:
+                           args.label_reviews, args.label_pin,
+                           vector_source=args.vector_source, vector_pin=args.vector_pin)
+    except (ValueError, ImportError, OSError, OverflowError, RecursionError, TypeError, KeyError,
+            AttributeError, IndexError) as exc:
         detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
         print("proof_bundle: held: " + detail, file=sys.stderr)
         return 2

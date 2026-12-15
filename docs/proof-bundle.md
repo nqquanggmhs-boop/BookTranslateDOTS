@@ -29,6 +29,11 @@ python -m booktranslate.render_proofs job/project.json --layout plan.json --insp
 - Người kiểm thứ hai đối chiếu **từng trang nguồn**, kể cả trang không có hình: đối chiếu các băm của lô/bản đồ/tệp thuật ngữ, kiểm ID, loại, số phần nối, hình và tọa độ nhãn, các ô bảng và chỉ dẫn ngay trong ảnh. Nếu thiếu, sửa lô/bản đồ trước, nhập lại và kiểm lại. Không sửa `inventory`. Trên bản sao `scope.json` của `census/candidate.json`, điền `prepared_by`, `reviewer` khác nhau; chỉ khi đạt mới đặt `checked_against_source` và `checked_glossary` thành `true`.
 - Kiểm [mặt nạ Tier 1](render-proofs.md) rồi lưu phiếu riêng `ink.json`. Nếu không có Tier 1, bỏ lệnh kiểm mặt nạ và tùy chọn `--mask-reviews` ở cả hai bước sau. Dùng cùng định danh người chuẩn bị trên cả ba phiếu, không tự duyệt. Lấy các mã SHA-256 tin cậy từ người kiểm (dạng chữ thường; ví dụ `Get-FileHash` trên Windows). Không tự điền hoặc ghim các phiếu chưa đối chiếu.
 
+### Trường hợp chữ trên hình tách được từ PDF nguồn
+
+Dùng [đối chiếu nhãn từ đối tượng chữ](vector-proofs.md) thay cho bước kiểm
+mặt nạ bên trên. Nhánh này chỉ dựng hai bản chờ duyệt, không áp dụng bước 4.
+
 ### Trường hợp nhãn xoay hoặc nhiều dòng
 
 Nếu có nhãn xoay 90°/270° hoặc xuống dòng, giữ nguyên bước đếm và duyệt `scope.json` nhưng **thay** `--inspect-masks` bằng quy trình [đối chiếu từng nhãn](label-masks.md) cho **tất cả** hình Tier 1 trong lô, kể cả hình chỉ có chữ ngang. Không đổi tầng để bỏ qua lỗi.

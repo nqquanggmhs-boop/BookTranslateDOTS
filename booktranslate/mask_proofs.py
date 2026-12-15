@@ -17,6 +17,7 @@ class _RasterSet:
     pin: str
     font_sha256: str
     figures: dict
+    vectors: dict | None = None
 
     def image(self, uid):
         """Open the exact reviewed raster, never a filename supplied by an index."""
@@ -34,10 +35,13 @@ class _RasterSet:
         """Compare every embedded pixel, including artwork just outside a label."""
         from PIL import ImageChops
 
-        _, facts = self.figures[uid]
+        directory, facts = self.figures[uid]
         require(original.mode == actual.mode == "RGB" and
                 list(actual.size) == list(original.size) == facts["size"],
                 f"{uid}: wrong raster dimensions")
+        if self.vectors and uid in self.vectors:
+            from .vector_proofs import verify
+            verify(uid, directory, facts, original, actual)
         change = ImageChops.difference(original, actual)
         for key, label in facts["labels"].items():
             rect = tuple(label["mask_px"])
@@ -50,12 +54,15 @@ class _RasterSet:
 
 
 def render_reviewed(project: Path, run, plan, layout_sha, fonts, out, scope_pin,
-                    author, index: Path, pin: str, *, reflow_slots=None):
+                    author, index: Path, pin: str, *, reflow_slots=None,
+                    vector_source=None, vector_pin=None):
     """Replay each independent mask decision, then bind its index to both PDFs."""
     raw = read(index)
     require(digest(raw) == pin, "wrong label index SHA")
     manifest = decode(raw)
-    fields(manifest, "schema coverage_sha256 layout_sha256 receipts")
+    require((vector_source is None) == (vector_pin is None), "pair vector source and pin")
+    extra = " vector_source_sha256 vector_figures" if vector_source is not None else ""
+    fields(manifest, "schema coverage_sha256 layout_sha256 receipts" + extra)
     version(manifest)
     require(manifest["coverage_sha256"] == scope_pin and manifest["layout_sha256"] == layout_sha,
             "stale label index scope or layout")
@@ -73,7 +80,10 @@ def render_reviewed(project: Path, run, plan, layout_sha, fonts, out, scope_pin,
         require(isinstance(meta.get(key), dict) and meta[key].keys() == ids,
                 "incomplete GMHS raster labels")
     font_sha = digest(read(fonts["normal"], 16 * 1024 * 1024))
-    verified = {}
+    verified, vectors = {}, {}
+    if vector_source is not None:
+        from . import vector_proofs
+        pdf = vector_proofs.load(vector_source, vector_pin, manifest, direct)
     for uid, figure in direct.items():
         root = safe_child(index.parent, identifier(uid))
         trial, review = root / "preview", root / "review.json"
@@ -81,10 +91,20 @@ def render_reviewed(project: Path, run, plan, layout_sha, fonts, out, scope_pin,
         require(digest(receipt) == receipts[uid], f"{uid}: wrong receipt SHA")
         # Recompute against the current source, measurements, text and font.
         # Do not trust candidate pixels, receipt summaries or edit status alone.
-        images, facts = label_masks.preview(project, uid, fonts["normal"])
-        fresh = label_masks.check(images, facts, trial, review)
+        if uid in manifest.get("vector_figures", {}):
+            facts, fresh = vector_proofs.replay(
+                project, uid, fonts["normal"], pdf, vector_pin, manifest["vector_figures"][uid],
+                plan, trial, review)
+            vectors[uid] = vector_proofs.evidence(facts, fresh, receipts[uid])
+        else:
+            images, facts = label_masks.preview(project, uid, fonts["normal"])
+            fresh = label_masks.check(images, facts, trial, review)
         require(encode(fresh) == receipt, f"{uid}: stale receipt")
-        signed = decode(read(review))
+        signed_bytes = read(review)
+        if uid in vectors:
+            require(digest(signed_bytes) == fresh["review_file_sha256"],
+                    f"{uid}: changed vector review bytes")
+        signed = decode(signed_bytes)
         require(digest(encode(signed)) == fresh["review_sha256"] and
                 _identity(signed["prepared_by"]) == author,
                 f"{uid}: review or preparer differs")
@@ -98,7 +118,7 @@ def render_reviewed(project: Path, run, plan, layout_sha, fonts, out, scope_pin,
         left, _, right, _ = facts["bbox_pt"]
         require(right - left <= 507, f"{uid}: would shrink raster labels in reflow")
         verified[uid] = trial, facts
-    raster = _RasterSet(pin, font_sha, verified)
+    raster = _RasterSet(pin, font_sha, verified, vectors)
     audit = _pair(run, plan, figures, plates, layout_sha, fonts, out, raw, raster,
                   reflow_slots=reflow_slots)
     return audit, raster
