@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from io import BytesIO
 from itertools import groupby
+from struct import pack
 from math import ceil, floor
 from pathlib import Path
 import re
@@ -13,7 +14,8 @@ from xml.sax.saxutils import escape
 from .guardrails import INLINE
 from .pipeline import SPLIT, assess
 from .proof_layout import pinned_geometry, validate
-from .storage import decode, digest, encode, publish, read, require, write_files
+from .storage import (decode, digest, encode, fields, plain, publish, read,
+                      require, write_files)
 
 
 def _dependencies():
@@ -106,7 +108,8 @@ def _clean_art(data, spec, labels):
                 abs(src.width - sy * w) <= max(1, w / h), "wrong aspect or below 300 dpi")
         image = src.convert("RGB")
     if spec["policy"] != "tier1":
-        return image
+        return image, 0
+    changed = 0
 
     def pixels(rect):
         l, t, r, b = rect
@@ -122,13 +125,21 @@ def _clean_art(data, spec, labels):
             patch = image.crop((l, t, r, b))
             a, z = patch.size
             color = patch.getpixel((0, 0))
-            require(min(color) >= 180 and patch.getcolors(1) is None and all(
+            # A blank border alone says nothing about the pixels inside it.
+            # Support only neutral ink no lighter than a flat bright background.
+            # Even that cannot distinguish grey line art from glyphs; the
+            # separable-label preflight requires a second person's inspection.
+            palette = patch.getcolors(256)
+            require(color[0] == color[1] == color[2] >= 235 and palette and
+                    all(p[0] == p[1] == p[2] <= color[0] for _, p in palette) and
+                    any(p[0] <= 96 for _, p in palette) and all(
                 patch.crop(side).getcolors(1) for side in (
                     (0, 0, a, 1), (0, z-1, a, z), (0, 0, 1, z), (a-1, 0, a, z))),
-                f"{uid}: unsafe redaction, inspect boundary and background")
+                f"{uid}: unsafe redaction, inspect boundary, ink and background")
+            changed += sum(count for count, pixel in palette if pixel != color)
             image.paste(color, (l, t, r, b))
         require(image.crop(target).getcolors(1), f"{uid}: label touches artwork")
-    return image
+    return image, changed
 
 
 class _Proof:
@@ -173,11 +184,12 @@ class _Proof:
         self.record(row["id"])
 
     def image(self, image, spec, labels, x, y, scale):
-        from reportlab.lib.utils import ImageReader
-
         left, top, right, bottom = spec["bbox"]
         width, height = (right-left)*scale, (bottom-top)*scale
-        self.canvas.drawImage(ImageReader(image), x, self.height-y-height, width, height)
+        # ReportLab drawImage keys its XObjects by RGB bytes/mask, not width
+        # and height. Identical bytes with different row lengths are distinct
+        # images. Use a self-contained image stream with explicit W and H.
+        self.canvas.drawInlineImage(image, x, self.height-y-height, width, height)
         if spec["policy"] == "tier1":
             for label in labels:
                 l, t, r, b = label["bbox"]
@@ -203,8 +215,11 @@ def _key(row):
     return row["text"] + " : " + row["translation"]
 
 
-def _both(run, layout, plates, names, audit):
+def _both(run, layout, plates, names, audit, review_sha, observed_masks):
     fixed, flow = (_Proof(mode, names, audit) for mode in ("original", "reflow"))
+    if review_sha is not None:
+        for proof in (fixed, flow):
+            proof.canvas.setKeywords("medloom-mask-review-sha256:" + review_sha)
     width, margin = 507, 44
     groups = groupby(run.segments, key=lambda s: (s["chapter"], s["page"]))
     for page, ((chapter, number), units) in zip(layout["pages"], groups, strict=True):
@@ -242,7 +257,9 @@ def _both(run, layout, plates, names, audit):
                     if spec["policy"] != "tier1":
                         content.extend((s, _text(s, _key(s), names, width)) for s in labels)
                     x, y, r, b = spec["bbox"]
-                    image = _clean_art(run.source.assets[row["asset"]], spec, labels)
+                    image, changed = _clean_art(run.source.assets[row["asset"]], spec, labels)
+                    if spec["policy"] == "tier1":
+                        observed_masks[row["id"]] = _mask_facts(row, image, changed)
                     fixed.image(image, spec, labels, x, y, 1)
                     scale = min(1, width / (r - x))
                     art_height = (b-y)*scale + 6
@@ -255,10 +272,44 @@ def _both(run, layout, plates, names, audit):
                     flow.draw(item, block, (margin, top, margin + width, top + block[1]))
                     top += block[1]
                 flow.y += 9
+    audit["reflow_page_count"] = flow.canvas.getPageNumber()
     return {"reflow.pdf": flow.finish(), "original.pdf": fixed.finish()}
 
 
-def render(project: Path, layout: Path, fonts: dict[str, Path], out: Path) -> dict:
+def _mask_facts(row, image, changed):
+    return {"asset_sha256": row["asset_sha256"],
+            "cleaned_pixels_sha256": digest(pack(">II", *image.size) + image.tobytes()),
+            "changed_pixels": changed, "label_ink_only": False}
+
+
+def _mask_form(run, layout_sha, items):
+    return {"schema": 1, "fingerprint": run.report["fingerprint"],
+            "layout_sha256": layout_sha, "prepared_by": "", "reviewer": "", "figures": items}
+
+
+def _identity(name):
+    name = unicodedata.normalize("NFKC", plain(name, "mask reviewer identity", 100)).casefold()
+    key = "".join(c for c in name if c.isalnum())
+    require(key, "missing mask reviewer identity")
+    return key
+
+
+def _require_mask_review(run, layout_sha, items, review):
+    require(review is not None, "Tier 1 requires independent mask review; run --inspect-masks")
+    expected = _mask_form(run, layout_sha, items)
+    fields(review, " ".join(expected))
+    require(_identity(review["prepared_by"]) != _identity(review["reviewer"]),
+            "independent mask reviewer required")
+    for key in ("schema", "fingerprint", "layout_sha256"):
+        require(encode(review[key]) == encode(expected[key]), f"stale mask review: {key}")
+    require(isinstance(review["figures"], dict) and review["figures"].keys() == items.keys(),
+            "incomplete mask review")
+    for uid, entry in items.items():
+        require(encode(review["figures"][uid]) == encode(dict(entry, label_ink_only=True)),
+                f"{uid}: mask review stale or unconfirmed")
+
+
+def _project_plan(project, layout):
     run = assess(project)
     raw = read(layout)
     plan = decode(raw)
@@ -268,13 +319,54 @@ def render(project: Path, layout: Path, fonts: dict[str, Path], out: Path) -> di
         side = read(project.parent / "gmhs-visual.json")
         require(digest(side) == origin["input_sha256"], "stale visual metadata")
         pinned_geometry(decode(side), plan)
+    return run, plan, figures, plates, digest(raw)
+
+
+def inspect_masks(project: Path, layout: Path, out: Path) -> dict:
+    """Stage unsigned reviews and original/cleaned figures, never PDFs."""
+    run, _, _, plates, layout_sha = _project_plan(project, layout)
+    _dependencies()
+    items = {}
+    with publish(out) as staging:
+        for row in run.segments:
+            uid = row["id"]
+            if uid not in plates or plates[uid][0]["policy"] != "tier1":
+                continue
+            spec, labels = plates[uid]
+            data = run.source.assets[row["asset"]]
+            image, changed = _clean_art(data, spec, labels)
+            with image, BytesIO() as buf:
+                items[uid] = _mask_facts(row, image, changed)
+                image.save(buf, format="PNG")
+                ext = Path(row["asset"]).suffix.lower()
+                write_files(staging, {f"before-{uid}{ext}": data,
+                                      f"after-{uid}.png": buf.getvalue()})
+        require(items, "no Tier 1 masks to inspect")
+        form = _mask_form(run, layout_sha, items)
+        write_files(staging, {"mask-reviews.json": encode(form)})
+    return form
+
+
+def render(project: Path, layout: Path, fonts: dict[str, Path], out: Path,
+           mask_reviews: Path | None = None) -> dict:
+    run, plan, figures, plates, layout_sha = _project_plan(project, layout)
+    review_raw = read(mask_reviews) if mask_reviews is not None else None
+    direct = any(f["policy"] == "tier1" for f in figures.values())
+    require(not direct or review_raw is not None,
+            "Tier 1 requires independent mask review; run --inspect-masks")
+    require(direct or review_raw is None, "no Tier 1 masks to review")
     _dependencies()
     buffers = {key: read(path, 16 * 1024 * 1024) for key, path in fonts.items()}
-    audit = {"schema": 1, "fingerprint": run.report["fingerprint"], "layout_sha256": digest(raw),
+    audit = {"schema": 1, "fingerprint": run.report["fingerprint"], "layout_sha256": layout_sha,
              "fonts": {k: digest(data) for k, data in buffers.items()}, "review_required": True,
              "source_pages": [], "flagged": set(), "figures": figures,
              "segments": {s["id"]: {"original": [], "reflow": []} for s in run.segments}}
-    files = _both(run, plan, plates, _font_names(buffers), audit)
+    observed_masks = {}
+    review_sha = digest(review_raw) if review_raw is not None else None
+    files = _both(run, plan, plates, _font_names(buffers), audit, review_sha, observed_masks)
+    if direct:
+        _require_mask_review(run, layout_sha, observed_masks, decode(review_raw))
+        files["mask-reviews.json"] = review_raw
     require(all(pages for ref in audit["segments"].values() for pages in ref.values()),
             "missing placement")
     audit["flagged"] = sorted(audit["flagged"])
@@ -290,7 +382,9 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("project", type=Path)
     cli.add_argument("--layout", type=Path, required=True)
-    cli.add_argument("--font", type=Path, required=True)
+    cli.add_argument("--font", type=Path)
+    cli.add_argument("--inspect-masks", action="store_true")
+    cli.add_argument("--mask-reviews", type=Path)
     cli.add_argument("--bold", type=Path)
     cli.add_argument("--italic", type=Path)
     cli.add_argument("--bold-italic", type=Path)
@@ -299,10 +393,18 @@ def main(argv=None):
     fonts = {"normal": args.font, "bold": args.bold, "italic": args.italic,
              "boldItalic": args.bold_italic}
     try:
-        result = render(args.project, args.layout, {k: v for k, v in fonts.items() if v}, args.out)
+        if args.inspect_masks:
+            require(not any(fonts.values()) and args.mask_reviews is None,
+                    "mask preview does not take fonts or a review")
+            result = inspect_masks(args.project, args.layout, args.out)
+        else:
+            require(args.font, "PDF proofs need --font")
+            result = render(args.project, args.layout, {k: v for k, v in fonts.items() if v},
+                            args.out, args.mask_reviews)
     except (ValueError, OSError, OverflowError, RecursionError) as exc:
         cli.error(str(exc))
-    print("PROOFS ONLY: independent review required.", result["fingerprint"])
+    print("MASK PREVIEW ONLY:" if args.inspect_masks else "PROOFS ONLY:",
+          "independent review required.", result["fingerprint"])
 
 
 if __name__ == "__main__":

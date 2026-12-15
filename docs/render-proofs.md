@@ -17,7 +17,9 @@ Các lệnh v1 hiện hữu không cần bộ dựng này.
 
 ```sh
 python -m booktranslate check private/project.json --out work/check-1
-python -m booktranslate.render_proofs private/project.json --layout private/layout.json --font fonts/Regular.ttf --italic fonts/Italic.ttf --out work/proofs-1
+python -m booktranslate.render_proofs private/project.json --layout private/layout.json --inspect-masks --out work/masks-1
+# Sau khi người duyệt đối chiếu và hoàn tất mask-reviews.json:
+python -m booktranslate.render_proofs private/project.json --layout private/layout.json --font fonts/Regular.ttf --italic fonts/Italic.ttf --mask-reviews work/masks-1/mask-reviews.json --out work/proofs-1
 ```
 
 - `original.pdf`: mỗi cặp chương/trang **đã nhập** có đúng một trang PDF,
@@ -34,6 +36,28 @@ python -m booktranslate.render_proofs private/project.json --layout private/layo
   trang đầu ra, bắt đầu từ 1. `flagged` là các UID đã co chữ dưới 78%
   cỡ đề nghị. **Không có cờ không có nghĩa đã đạt QA.** Luôn cần so hình,
   ô bảng, ngắt cột, trích dẫn, ký hiệu, dấu và đơn vị với trang gốc.
+
+## Kiểm riêng vùng nhãn Tier 1
+
+Nếu lô có hình Tier 1, `--inspect-masks` chỉ xuất ảnh trước/sau và biểu
+mẫu **chưa xác nhận**, không tạo PDF. Ảnh trước giữ đúng byte nguồn.
+Người lập và người kiểm độc lập điền tên riêng vào `prepared_by`,
+`reviewer`. Người kiểm **phóng to và đối chiếu** ảnh trước/sau: mỗi
+pixel đổi chỉ được là mực chữ cần bỏ hoặc khử răng cưa quanh chữ.
+Không được mất nét, chấm, đường chỉ, biểu tượng, nền có ý nghĩa hay chữ
+còn sót. Nếu không chắc, giữ `label_ink_only: false`, chỉnh lại vùng
+hoặc xử lý thủ công và xin kiểm mới; không đổi tầng để vượt kiểm.
+Chỉ sau khi đối chiếu, đặt `label_ink_only: true` cho đúng hình.
+
+Khi dựng PDF, lệnh kiểm lại dấu vân tay bản dịch, mã băm kế hoạch,
+nguồn, pixel đã làm sạch và số pixel đổi; mọi thay đổi làm biên nhận cũ
+mất hiệu lực. Không ghi đè ảnh gốc. Biên nhận được sao chép vào bộ thử,
+mã băm gắn vào metadata của cả hai PDF. Tên là xác nhận cục bộ, không
+phải chữ ký mật mã. Kiểm vùng nhãn **không** thay thế kiểm bản PDF có
+chữ dịch hoặc thẩm định chuyên môn. Nếu lô chỉ có Tier 2 hoặc không có
+hình, bỏ cả bước `--inspect-masks` và tham số `--mask-reviews`.
+Ảnh nhúng giữ pixel và kích thước bằng luồng ảnh riêng; không gộp ảnh
+chỉ vì dãy byte RGB tình cờ giống nhau.
 
 ## Kế hoạch đã đo
 
@@ -71,8 +95,9 @@ trang. Nhãn gắn cùng `asset`, kèm `bbox` nguồn theo hệ tọa độ trê
 - `tier1`: mọi nhãn đã kê được đặt trực tiếp ở cả hai PDF. Mặc định chỉ
   làm sạch đúng vùng nhãn rồi đặt lại chữ. Có thể thêm
   `"redactions":{"l":[[80,235,99,253]]}` vào hình để giới hạn thành dải
-  hẹp đo thủ công **bên trong** hộp chữ. Chỉ hỗ trợ vùng sáng, đồng màu,
-  có viền sạch. Không đoán khi viền có mực, ô không còn chỗ hoặc ký tự
+  hẹp đo thủ công **bên trong** hộp chữ. Chỉ hỗ trợ nền xám/trắng sáng phẳng,
+  viền cùng màu nền, chữ triệt sắc tối hơn. Chặn pixel có màu, nền không
+  đồng nhất ở viền hoặc vùng không có mực tối. Không đoán khi ô không còn chỗ hoặc ký tự
   thiếu. Viền sạch không loại trừ nét nằm lọt hẳn trong dải: bắt buộc
   phóng to từng hình đối chiếu trước/sau, không dùng hộp lớn để lách lỗi.
 - `inseparable_photo`, `chemical_structure`, `overlapping_graph`: không
@@ -103,5 +128,7 @@ font trong ví dụ CLI trên. Ví dụ này không dùng chữ nghiêng.
 
 ```sh
 python -c "from tests.test_render_proofs import sample; from pathlib import Path; from booktranslate.storage import encode; d=Path('work/paper'); d.mkdir(parents=True); p,v=sample(d); (d/'layout.json').write_bytes(encode(v))"
-python -m booktranslate.render_proofs work/paper/project.json --layout work/paper/layout.json --font fonts/Regular.ttf --out work/paper-proofs
+python -m booktranslate.render_proofs work/paper/project.json --layout work/paper/layout.json --inspect-masks --out work/paper-masks
+# So ảnh trước/sau và hoàn tất biểu mẫu kiểm độc lập, rồi:
+python -m booktranslate.render_proofs work/paper/project.json --layout work/paper/layout.json --font fonts/Regular.ttf --mask-reviews work/paper-masks/mask-reviews.json --out work/paper-proofs
 ```

@@ -14,7 +14,7 @@ import zlib
 
 from booktranslate.pipeline import assess, load_project
 from booktranslate.proof_layout import pinned_geometry, validate
-from booktranslate.render_proofs import render
+from booktranslate.render_proofs import inspect_masks, render
 from booktranslate.storage import decode, digest, encode
 
 
@@ -137,17 +137,38 @@ HAS_PDF = FONT.is_file() and all(importlib.util.find_spec(lib) for lib in ("repo
 class Proofs(unittest.TestCase):
     setUp = Geometry.setUp
 
+    def reviewed_masks(self):
+        template = inspect_masks(self.project, self.layout, self.root / "mask-preview")
+        form = self.root / "mask-approved.json"
+        self.assertFalse(template["figures"]["s2"]["label_ink_only"])
+        self.assertTrue(template["figures"]["s2"]["changed_pixels"])
+        template.update(prepared_by="Fixture author", reviewer="Fixture reviewer")
+        for item in template["figures"].values():
+            item["label_ink_only"] = True
+        form.write_bytes(encode(template))
+        return form
+
     def test_both_modes_via_cli(self):
         from pypdf import PdfReader
         self.layout.write_bytes(encode(self.plan))
         cmd = [sys.executable, "-B", "-m", "booktranslate.render_proofs", str(self.project),
-               "--layout", str(self.layout), "--font", str(FONT), "--out"]
+               "--layout", str(self.layout)]
+        preview = self.root / "cli-preview"
+        res = subprocess.run(cmd + ["--inspect-masks", "--out", str(preview)], capture_output=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual({p.name for p in preview.iterdir()},
+                         {"before-s2.png", "after-s2.png", "mask-reviews.json"})
+        self.assertEqual((preview / "before-s2.png").read_bytes(),
+                         (self.root / "assets/a.png").read_bytes())
+        cmd += ["--font", str(FONT), "--mask-reviews", str(self.reviewed_masks()), "--out"]
         for name in ("first", "second"):
             result = subprocess.run(cmd + [str(self.root / name)], capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         first = self.root / "first"
         audit = decode((first / "layout-audit.json").read_bytes())
         self.assertTrue(audit["review_required"])
+        raw = (first / "mask-reviews.json").read_bytes()
+        self.assertEqual(audit["reflow_page_count"], 2)
         self.assertEqual(len(audit["segments"]), 7)
         self.assertEqual(audit["segments"]["s3"], {"original": [1], "reflow": [1]})
         self.assertEqual(audit["segments"]["s6"]["original"], [2])
@@ -156,6 +177,7 @@ class Proofs(unittest.TestCase):
             self.assertEqual(digest(path.read_bytes()), audit[mode + "_sha256"])
             self.assertEqual(path.read_bytes(), (self.root / "second" / path.name).read_bytes())
             doc = PdfReader(path)
+            self.assertIn("medloom-mask-review-sha256:" + digest(raw), doc.metadata.keywords)
             self.assertEqual(len(doc.pages), 2)
             self.assertEqual(doc.pages[0].mediabox.width, 510 if mode == "original" else 595)
             content = doc.pages[0].extract_text()
@@ -170,12 +192,12 @@ class Proofs(unittest.TestCase):
         art = self.first["figures"]["s2"]
         blob = self.run_data.source.assets["assets/a.png"]
         row = self.run_data.segments[3]
-        cleaned = _clean_art(blob, art, [row])
+        cleaned, _ = _clean_art(blob, art, [row])
         self.assertEqual(cleaned.getpixel((220, 183)), (255, 255, 255))
         self.assertEqual(cleaned.getpixel((990, 220)), (36, 133, 166))
         art["policy"] = "overlapping_graph"
         self.first["boxes"]["s3"] = [[40, 345, 460, 390]]
-        original = _clean_art(blob, art, [row])
+        original, _ = _clean_art(blob, art, [row])
         self.assertEqual(original.getpixel((220, 183)), (34, 34, 34))
         self.layout.write_bytes(encode(self.plan))
         result = render(self.project, self.layout, {"normal": FONT}, self.root / "proof")
@@ -186,6 +208,10 @@ class Proofs(unittest.TestCase):
 
     def test_bad_output_is_never_published(self):
         for case in ("too_small", "touches_ink", "undersampled", "no_glyph"):
+            base = self.root / "review-basis"
+            base.mkdir(exist_ok=True)
+            form = base / "empty.json"
+            form.write_bytes(encode({}))
             plan = deepcopy(self.plan)
             first = plan["pages"][0]
             art = first["figures"]["s2"]
@@ -199,8 +225,91 @@ class Proofs(unittest.TestCase):
                 plan["fingerprint"] = assess(self.project).report["fingerprint"]
             self.layout.write_bytes(encode(plan))
             with self.subTest(case=case), self.assertRaises(ValueError):
-                render(self.project, self.layout, {"normal": FONT}, self.root / "broken")
+                render(self.project, self.layout, {"normal": FONT}, self.root / "broken", form)
             self.assertFalse((self.root / "broken").exists())
+
+    def test_mask_review_required_independent_and_bound(self):
+        self.layout.write_bytes(encode(self.plan))
+        with self.assertRaisesRegex(ValueError, "mask review"):
+            render(self.project, self.layout, {"normal": FONT}, self.root / "bad")
+        form = self.reviewed_masks()
+        signed = decode(form.read_bytes())
+        for key, value, expected in (
+                ("reviewer", "FIXTURE AUTHOR", "independent"),
+                ("layout_sha256", "0"*64, "stale"),
+                ("fingerprint", "0"*64, "stale"),
+                ("figures", {}, "incomplete")):
+            form.write_bytes(encode(dict(signed, **{key: value})))
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, expected):
+                render(self.project, self.layout, {"normal": FONT}, self.root / "bad", form)
+        signed["figures"]["s2"]["label_ink_only"] = False
+        form.write_bytes(encode(signed))
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            render(self.project, self.layout, {"normal": FONT}, self.root / "bad", form)
+        self.assertFalse((self.root / "bad").exists())
+
+    def test_glyph_mask_interior_marker_or_gradient_blocks_before_pdf(self):
+        from PIL import Image, ImageDraw
+
+        file = self.root / "assets/a.png"
+        original = file.read_bytes()
+        observed = decode((self.root / "vi.json").read_bytes())
+        for case in ("marker", "gradient"):
+            file.write_bytes(original)
+            with Image.open(file) as src:
+                img = src.copy()
+            draw = ImageDraw.Draw(img)
+            if case == "marker":
+                draw.ellipse((300, 180, 360, 243), fill=(254, 17, 0))
+            else:
+                for y in range(195, 260):
+                    draw.line((310, y, 680, y), fill=(255, 214+y//7, 220))
+            img.save(file)
+            source = load_project(self.project)
+            (self.root / "vi.json").write_bytes(encode(source.packet(
+                {row["uid"]: row["vi"] for row in observed["units"]})))
+            self.plan["fingerprint"] = assess(self.project).report["fingerprint"]
+            self.layout.write_bytes(encode(self.plan))
+            with self.subTest(case=case), self.assertRaisesRegex(ValueError, "unsafe redaction"):
+                inspect_masks(self.project, self.layout, self.root / "must-not-exist")
+            self.assertFalse((self.root / "must-not-exist").exists())
+
+    def test_inline_same_rgb_bytes_different_shapes(self):
+        from PIL import Image, ImageDraw
+        from pypdf import PdfReader
+
+        path = self.root / "assets"
+        horizontal = Image.new("RGB", (1000, 500), (255, 255, 255))
+        ImageDraw.Draw(horizontal).line((320, 0, 320, 499), fill=(36, 133, 166), width=8)
+        vertical = Image.frombytes("RGB", (500, 1000), horizontal.tobytes())
+        horizontal.save(path / "first.png")
+        vertical.save(path / "second.png")
+        art = decode((self.root / "source.json").read_bytes())
+        rows = art["chapters"][0]["segments"]
+        rows[6:6] = [
+            {"id": "f1", "page": 9, "kind": "caption", "text": "Horizontal card", "asset": "assets/first.png"},
+            {"id": "f2", "page": 9, "kind": "caption", "text": "Vertical card", "asset": "assets/second.png"}]
+        source_path = self.root / "source.json"
+        original = decode((self.root / "vi.json").read_bytes())
+        source_path.write_bytes(encode(art))
+        translations = {row["uid"]: row["vi"] for row in original["units"]}
+        translations.update(f1="Tấm ngang", f2="Tấm dọc")
+        (self.root / "vi.json").write_bytes(encode(load_project(self.project).packet(translations)))
+        self.plan["fingerprint"] = assess(self.project).report["fingerprint"]
+        page = self.plan["pages"][1]
+        page["boxes"].update(f1=[[40, 220, 240, 260]], f2=[[300, 220, 420, 260]],
+                             s6=[[40, 400, 450, 600]])
+        page["figures"] = {"f1": {"bbox": [40, 100, 240, 200], "policy": "overlapping_graph"},
+                           "f2": {"bbox": [300, 10, 400, 210], "policy": "inseparable_photo"}}
+        self.layout.write_bytes(encode(self.plan))
+        out = self.root / "proof"
+        render(self.project, self.layout, {"normal": FONT}, out, self.reviewed_masks())
+        for mode in ("original", "reflow"):
+            with self.subTest(mode=mode):
+                actual_images = [entry.image for entry in PdfReader(out / (mode + ".pdf")).pages[1].images]
+                self.assertEqual([img.size for img in actual_images], [horizontal.size, vertical.size])
+                self.assertEqual([img.tobytes() for img in actual_images],
+                                 [horizontal.tobytes(), vertical.tobytes()])
 
     def test_superscript_and_literal_tags(self):
         from pypdf import PdfReader
@@ -214,7 +323,7 @@ class Proofs(unittest.TestCase):
         (self.root / "vi.json").write_bytes(encode(load_project(self.project).packet(translations)))
         self.plan["fingerprint"] = assess(self.project).report["fingerprint"]
         self.layout.write_bytes(encode(self.plan))
-        render(self.project, self.layout, {"normal": FONT}, self.root / "proof")
+        render(self.project, self.layout, {"normal": FONT}, self.root / "proof", self.reviewed_masks())
         for doc in (self.root / "proof").glob("*.pdf"):
             page = PdfReader(doc).pages[0]
             self.assertIn("example.png", page.extract_text())

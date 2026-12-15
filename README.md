@@ -8,6 +8,8 @@ Tên dự án là **MedLoom**. Địa chỉ [BookTranslateDOTS](https://github.c
 
 Bản 0.1 **không tự gọi AI, không gửi sách đi đâu và không tự sinh câu hỏi y khoa**. Người dịch hoặc công cụ cục bộ điền bản dịch; người biên soạn nhập học liệu nháp. Chưa phải công cụ kiểm chứng nội dung lâm sàng.
 
+**PDF có hình và bảng:** `check` và `release` v1 không xác nhận chữ đã dịch trên hình. [Kiểm riêng hai bản PDF và đối chiếu từng nhãn, ô bảng](docs/visual.md) bằng lệnh `visual`. Không dùng phiếu này thay cho việc kiểm tra trực quan.
+
 ## Chạy thử ngay
 
 Tại thư mục gốc của nhánh này, dùng Python 3.11+ (đã thử 3.12). Không cần cài thư viện cho ví dụ. Trên Windows có thể thay `python` bằng `py -3.12`.

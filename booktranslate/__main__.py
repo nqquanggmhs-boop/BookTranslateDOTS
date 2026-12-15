@@ -12,6 +12,7 @@ from .checkpoint import checkpoint, progress, resume
 from .export import proof_files, release_files, verify
 from .pipeline import assess, prepare
 from .planning import plan
+from .visual import visual
 from .storage import decode, digest, publish, read, write_files
 
 
@@ -28,6 +29,7 @@ def parser() -> argparse.ArgumentParser:
         ("check", "write a bilingual proof, QA report and pending review"),
         ("release", "recheck and export only an approved snapshot"),
         ("plan", "allocate study work from a pinned, reviewed release"),
+        ("visual", "inventory or verify manual review of reflow and original-layout proofs"),
         ("verify", "verify release inventory and hashes"),
     ]:
         sub = commands.add_parser(name, help=help_text)
@@ -46,6 +48,12 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--first", type=int)
             sub.add_argument("--last", type=int)
             sub.add_argument("--assets", type=Path)
+        elif name == "visual":
+            sub.add_argument("--audit", type=Path, required=True, help="dual render audit JSON")
+            sub.add_argument("--reflow", type=Path, required=True)
+            sub.add_argument("--original", type=Path, required=True, help="translated near-source PDF")
+            sub.add_argument("--review", type=Path, help="completed visual checklist")
+            sub.add_argument("--expected", help="independently saved SHA256 of completed checklist")
         elif name == "plan":
             sub.add_argument("--release", type=Path, required=True, help="reviewed output directory")
             sub.add_argument("--expected", required=True, help="trusted SHA256 of receipt.json")
@@ -68,6 +76,9 @@ def main(argv: list[str] | None = None) -> int:
                 result.update(pdf_page_marker_only=markers)
         elif args.cmd == "verify":
             result.update(status="verified", receipt_sha256=verify(args.path, args.expected))
+        elif args.cmd == "visual":
+            result.update(visual(args.path, args.reflow, args.original, args.out,
+                                 args.audit, args.review, args.expected))
         elif args.cmd == "plan":
             result.update(plan(args.path, args.release, args.expected, args.request, args.out))
         elif args.cmd == "progress":
@@ -98,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.cmd == "release":
                     verify(temp, result["receipt_sha256"])
     except (ValueError, OSError, RecursionError, OverflowError) as exc:
-        if args.cmd in ("progress", "checkpoint", "resume", "plan") and isinstance(exc, OSError):
+        if args.cmd in ("progress", "checkpoint", "resume", "plan", "visual") and isinstance(exc, OSError):
             print("booktranslate: local I/O error; check paths and permissions", file=sys.stderr)
         else:
             print(f"booktranslate: {exc}", file=sys.stderr)
