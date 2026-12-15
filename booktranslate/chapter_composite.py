@@ -88,6 +88,8 @@ def _replay(args, uid, witness, tmp, request, baseline, inventory):
     claim, page, printed, spec = witness
     here = args.companions / uid
     proofs = here / "proofs"
+    preview_receipt = proofs / "companion-receipt.json"
+    preview_pin = digest(read(preview_receipt))
     source = here / "source-review.json"
     key = here / "key.json"
     require(digest(read(key)) == claim["key_sha256"], "wrong detached key")
@@ -111,6 +113,7 @@ def _replay(args, uid, witness, tmp, request, baseline, inventory):
             crop["pdf_page"] == page and encode(crop["bbox_pt"]) == encode(spec["bbox"]) and
             "outside_links" not in crop, "mixed route does not cover this exact plate")
     snapshot = {
+        preview_receipt: preview_pin,
         source: claim["source_review_sha256"],
         key: claim["key_sha256"],
         **{path: pin for path, pin in reviews.values()},

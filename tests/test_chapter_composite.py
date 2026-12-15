@@ -2,6 +2,7 @@
 from copy import deepcopy
 from importlib.util import find_spec
 from io import BytesIO
+from unittest.mock import patch
 from pathlib import Path
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 
 from booktranslate import proof_bundle, tier2_companion
-from booktranslate.chapter_composite import _tally
+from booktranslate.chapter_composite import _tally, main
 from booktranslate.import_gmhs import import_batch
 from booktranslate.pipeline import assess
 from booktranslate.render_proofs import inspect_masks
@@ -198,4 +199,25 @@ class Mixed(unittest.TestCase):
         result = self.invoke(self.request)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stderr.strip(), b"chapter_composite: HOLD: inventory")
+        self.assertFalse(self.out.exists())
+
+    def test_preview_receipt_change_after_replay_never_publishes(self):
+        self.fixture()
+        request = self.root / "request.json"
+        sha = paper.save(request, self.request)
+        original = tier2_companion.build
+
+        def change_after_replay(*args, **kwargs):
+            receipt = original(*args, **kwargs)
+            pin_input = kwargs["proofs"] / "companion-receipt.json"
+            pin_input.write_bytes(pin_input.read_bytes() + b"\n")
+            return receipt
+
+        with patch.object(tier2_companion, "build", change_after_replay):
+            self.assertEqual(main(list(map(str, [
+                self.project, "--chapter", "paper", "--first", "8", "--last", "9",
+                "--layout", self.plan, "--coverage", self.coverage, "--expected", self.pin,
+                "--source-map", self.root / "source-map.json", "--source-pdf", self.source,
+                "--request", request, "--request-pin", sha, "--font", paper.FONT,
+                "--mask-reviews", self.ink, "--companions", self.companions, "--out", self.out]))), 2)
         self.assertFalse(self.out.exists())
