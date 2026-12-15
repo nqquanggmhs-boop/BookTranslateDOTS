@@ -1,6 +1,6 @@
 # Kiểm kê hỗn hợp cả chương: nhãn tại chỗ và khóa dịch tách trang
 
-Đây là cổng **kiểm bằng chứng**, không phải bộ ghép hay xuất PDF. Tối đa ghi `composite_review_required`: đã đối chiếu cả chương và dựng lại các thành phần kiểm kỹ thuật trên máy, nhưng **chưa có hai PDF nghiệm thu cả chương** và chưa duyệt chuyên môn. Không dùng để vượt HOLD của [luồng cả chương tiêu chuẩn](proof-bundle.md).
+Mặc định đây là cổng **kiểm bằng chứng**, không xuất PDF. Tùy chọn cuối trang chỉ đóng gói bản thử có khóa rời, không nghiệm thu. Tối đa ghi `composite_review_required`: đã đối chiếu cả chương và dựng lại các thành phần kiểm kỹ thuật trên máy, nhưng **chưa có hai PDF nghiệm thu cả chương** và chưa duyệt chuyên môn. Không dùng để vượt HOLD của [luồng cả chương tiêu chuẩn](proof-bundle.md).
 
 ## Chuẩn bị ngoại tuyến, ngoài Git
 
@@ -39,3 +39,26 @@ python -m booktranslate.chapter_composite job/project.json --chapter paper --fir
 Lệnh đối chiếu tọa độ, mục và số trang nguồn, rồi dựng lại cặp nền trong thư mục tạm. Cặp nền **chưa chứa khóa tách trang**. Với từng hình tách trang, dựng lại và so với khóa, PDF đã xem, trang gốc và băm điểm ảnh của đúng vùng. Kiểm cả hai phiếu kỹ thuật riêng; thiếu, trùng, sai thứ tự hoặc lệch băm thì **HOLD**, mã 2, không tạo thư mục kết quả.
 
 Nếu đạt, chỉ ghi `chapter-ledger.json`; biên nhận chứa băm cặp nền, ánh xạ chú thích nền và các băm/ánh xạ tệp tách trang để dùng cho lần đối chiếu tiếp theo. Không có PDF trong thư mục kết quả. Cần một công đoạn riêng để ghép và kiểm đủ cùng nội dung, trang, thứ tự, liên kết, khả năng đọc trong **cả hai** bố cục. Sau đó vẫn phải duyệt độc lập. Không đổi gói v1.
+
+## Bản thử tùy chọn: cặp nền và khóa dịch rời
+
+Chạy lại **đúng lệnh trên** với `--appendix-preview` và một thư mục `--out` mới.
+Không cung cấp PDF nền hoặc PDF khóa thay thế: lệnh tự dựng lại cả chương và
+đối chiếu từng khóa đã được hai người xem trước khi ghép. Không sửa các trang
+nền. Cả hai tệp `original-layout-with-detached-keys.pdf` và
+`reflow-with-detached-keys.pdf` nối thêm đúng các trang khóa theo thứ tự nguồn.
+Không thêm ảnh lần hai từ bản dàn lại của riêng hình. Mục điều hướng nội bộ
+mang ID hình, trang PDF gốc và trang in; không sao chép liên kết từ nguồn.
+
+Kiểm tra `appendix-proof.json`: băm của `chapter-ledger.json`, hai tệp PDF,
+cặp nền và từng khóa; trang chú thích và dải trang khóa trong từng bố cục.
+Từng trang phải giữ nguyên hộp trang, văn bản trích xuất và điểm ảnh khi dựng
+lại tại 300 DPI. Lỗi ở một tệp làm dừng cả cặp và không ghi biên nhận. Giới
+hạn bảo thủ: PDF do công cụ dựng, không annotation hoặc trang xoay, tối đa
+96 trang mỗi bản và 64 MiB tổng dữ liệu đầu vào hoặc mỗi đầu ra.
+
+`needs_combined_independent_review` **chỉ là bản thử**: mở cả hai tệp đã ghép
+cạnh nguồn để người kiểm nội dung và người kiểm hình độc lập xác minh bản
+cuối, không dùng phiếu của bản nền hoặc khóa rời thay thế. Chữ dịch của hình
+Tier 2 ở phụ lục, **không nằm cùng trang hình** (`same_page_vi: false`).
+Không đổi điều kiện nguồn đã hỗ trợ, không duyệt lâm sàng hay xuất v1.
