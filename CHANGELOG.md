@@ -4,6 +4,8 @@
 
 ### Tính năng
 
+- #20, #26: [Kiểm kê cả chương có khóa dịch tách trang](docs/chapter-composite.md) và dựng lại bằng chứng trên mẫu tiếng Anh tiêu chuẩn. Không tạo cặp PDF hoàn chỉnh hay cho phép xuất v1.
+
 - #20, #26: [Kiểm đủ chương trước khi dựng hai bản xem thử](docs/proof-bundle.md#kiểm-đủ-chương-trước-khi-dựng-hai-bản-xem-thử) cho một lô tiêu chuẩn. Dừng khi thiếu trang, sai danh sách mục hoặc gặp trang cần kiểm riêng; không ký duyệt hay thay gói v1.
 
 - #7: `proof.html` có danh sách lỗi chặn, cảnh báo và học liệu theo thứ tự ưu tiên. Mỗi dòng ghi chương, trang và liên kết hai chiều; không thay bản đọc, quyết định duyệt hay biên nhận.

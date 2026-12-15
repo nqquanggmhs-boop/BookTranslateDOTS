@@ -18,7 +18,7 @@ from .storage import (decode, digest, encode, fields, identifier, publish, read,
 PDF_LIMIT = 256 * 1024 * 1024
 
 
-def _regions(regions, rows, measured):
+def _regions(regions, rows, measured, *, detached=()):
     """Every region must expand to the exact ordered source records, not a subset."""
     expected = []
     for region in _records(regions):
@@ -34,10 +34,10 @@ def _regions(regions, rows, measured):
             if region.get("footnote_en"):
                 expected.append((uid + "_foot", "paragraph", region["footnote_en"]))
         elif kind == "figure_caption":
-            fields(region, "id kind en image graphic_bbox bbox tier1_axis_candidates",
-                   "cont_bbox fig_num")
-            labels = _records(region["tier1_axis_candidates"])
-            require(labels, "unclassified plate")
+            fields(region, "id kind en image graphic_bbox bbox",
+                   "cont_bbox fig_num tier1_axis_candidates")
+            labels = _records(region.get("tier1_axis_candidates", []))
+            require(bool(labels) != (uid in detached), "wrong figure route or unclassified plate")
             expected.append((uid, "caption", region["en"]))
             for n, label in enumerate(labels, 1):
                 fields(label, "bbox", "text_en en dir")
@@ -109,7 +109,7 @@ def _text(page, layout, rows):
                 "source tokens or text origin differ")
 
 
-def check_source(raw, plan, groups, assets):
+def check_source(raw, plan, groups, assets, *, detached=()):
     """Conservative route: plain text in reading order and lossless inline plates."""
     from PIL import Image
 
@@ -124,6 +124,9 @@ def check_source(raw, plan, groups, assets):
         plates = [row for row in rows if row["kind"] == "caption"]
         _check_placement(page, layout, plates, "original", n, None)
         for item, image in zip(plates, page.images, strict=True):
+            if item["id"] in detached:
+                # Composition reconciles a fresh pinned crop for this exact rectangle.
+                continue
             with Image.open(BytesIO(assets[item["asset"]])) as original:
                 require(image.image.mode == original.mode == "RGB" and
                         image.image.size == original.size and
