@@ -171,6 +171,13 @@ def _duplicate_key(text: str) -> str:
     return " ".join(ud.normalize("NFC", text.casefold()).split())
 
 
+def source_locator(segment: dict) -> dict:
+    """Keep the same coordinates and raw EN/VI hashes for planning and export."""
+    keys = ("book", "chapter", "page", "id", "source_sha256", "translation_sha256",
+            "table", "row", "col", "asset", "asset_sha256", "bbox", "bbox_space")
+    return {k: segment[k] for k in keys if k in segment}
+
+
 def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[dict]]:
     fields(drafts, "schema items")
     version(drafts)
@@ -231,9 +238,6 @@ def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[
         for value in [*texts, prompt]:
             for issue in check_terms(value, rules):
                 findings.append(dict(issue, scope="study", id=key))
-        record["source"] = {k: segment[k] for k in
-                            ("book", "chapter", "page", "id", "source_sha256",
-                             "translation_sha256", "table", "row", "col", "asset",
-                             "asset_sha256", "bbox", "bbox_space") if k in segment}
+        record["source"] = source_locator(segment)
         records.append(record)
     return records, findings
