@@ -31,6 +31,16 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.86rem;padding:1rem;ba
 """
 
 
+_PROOF_CSS = """
+nav{margin:1.5rem 0;border-block:1px solid var(--line);padding:.25rem 0 1rem}
+nav h2{margin-top:.65rem;font-size:1.35rem}
+nav ol{margin:0;padding-left:1.7rem}nav li{padding:.32rem 0}
+nav a,.back{display:inline-block;max-width:100%;padding:.18rem 0}
+:target,:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+[id]{scroll-margin-block:1rem}.issue{margin:.6rem 0}.back{font-size:.92rem}
+"""
+
+
 def _safe_span(text: str) -> str:
     # Only exact, attribute-free formatting markers are interpreted.
     out, start = [], 0
@@ -79,6 +89,47 @@ def _reader_tables(records: list[dict]) -> dict[str, str]:
     return rendered
 
 
+_SEVERITY = {"error": "Lỗi chặn", "warning": "Cảnh báo"}
+_STUDY_KIND = {"mcq": "Câu trắc nghiệm", "flashcard": "Thẻ ôn tập", "cloze": "Thẻ điền khuyết"}
+
+
+def _index_link(target: str, label: str, source: dict, action: str) -> str:
+    location = f'Chương {escape(source["chapter"])} · trang {source["page"]}'
+    return (f'<li><a id="idx-{target}" href="#{target}">'
+            f'<strong>{label}</strong> · {location} · {action}</a></li>')
+
+
+def _back(target: str, name: str) -> str:
+    return f'<a class="back" href="#idx-{target}">Về danh sách · {name}</a>'
+
+
+def _review_index(run: Assessment) -> str:
+    """Group only the links by priority; leave QA order and decisions untouched."""
+    if not run.report["findings"] and not run.items:
+        return '<p>Không có mục cần tra cứu. Bản dịch vẫn cần người duyệt.</p>'
+    sources = {("translation", row["id"]): row for row in run.segments}
+    sources.update({("study", item["id"]): item["source"] for item in run.items})
+    rows = []
+    for severity, label in _SEVERITY.items():
+        for finding in run.report["findings"]:
+            if finding["severity"] != severity:
+                continue
+            fid = finding["finding_id"]
+            source = sources[finding["scope"], finding["id"]]
+            action = "Xem lỗi cần sửa" if severity == "error" else "Đối chiếu cảnh báo"
+            subject = "học liệu" if finding["scope"] == "study" else "đoạn"
+            rows.append(_index_link(f"finding-{fid}", f"{label} {fid}", source,
+                                    f'{action}: {subject} {finding["id"]}'))
+    for item in run.items:
+        key = item["id"]
+        kind = _STUDY_KIND[item["type"]]
+        rows.append(_index_link(f"study-{key}", f"Học liệu {key}", item["source"],
+                                f"Xem lại: {kind}"))
+    return ('<nav aria-label="Danh sách đối chiếu"><h2>Danh sách đối chiếu</h2>'
+            '<small>Mở liên kết không thay cho việc duyệt.</small><ol>'
+            + "\n".join(rows) + '</ol></nav>')
+
+
 def _html(run: Assessment, proof: bool, demo: bool = False) -> bytes:
     cfg = run.source.project
     title = escape(cfg["title"])
@@ -90,7 +141,7 @@ def _html(run: Assessment, proof: bool, demo: bool = False) -> bytes:
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
         'img-src \'self\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">',
-        f"<title>{title}</title><style>{_CSS}</style></head><body>",
+        f"<title>{title}</title><style>{_CSS + _PROOF_CSS if proof else _CSS}</style></head><body>",
         f"<header><small>{stamp}</small><h1>{title}</h1>",
         f'<small>{run.report["chapters"]} chương · {run.report["segments"]} đoạn · '
         f'{run.report["assets"]} hình · {run.report["fingerprint"][:12]}</small></header>',
@@ -100,10 +151,14 @@ def _html(run: Assessment, proof: bool, demo: bool = False) -> bytes:
         lines.append(f'<p>{len(run.report["errors"])} lỗi · '
                      f'{len(run.report["warnings"])} cảnh báo · '
                      f'{len(run.items)} học liệu cần đọc lại</p>')
+        lines.append(_review_index(run))
         for f in run.report["findings"]:
+            fid = f["finding_id"]
+            target = f"finding-{fid}"
             annotated[f["scope"], f["id"]].append(
-                f'<div class="issue">{f["finding_id"]} · {escape(f["code"])}: '
-                f'{escape(f["message"])}</div>')
+                f'<div class="issue" id="{target}" tabindex="-1">'
+                f'<strong>{_SEVERITY[f["severity"]]} {fid}</strong> · {escape(f["code"])}: '
+                f'{escape(f["message"])}<br>{_back(target, fid)}</div>')
     chapters = groupby(run.segments, key=lambda row: row["chapter"])
     for cid, group in chapters:
         segments = list(group)
@@ -131,7 +186,10 @@ def _html(run: Assessment, proof: bool, demo: bool = False) -> bytes:
     if proof and run.items:
         lines.append("<h2>Học liệu cần duyệt cùng bản dịch</h2>")
         for item in run.items:
-            lines.append(f'<article><a href="#seg-{item["segment_id"]}">{item["id"]} '
+            target = f'study-{item["id"]}'
+            lines.append(f'<article id="{target}" tabindex="-1">'
+                         f'{_back(target, item["id"])}<br>'
+                         f'<a href="#seg-{item["segment_id"]}">{item["id"]} '
                          f'· {item["type"]} · xem đoạn gốc</a>')
             lines.extend(annotated["study", item["id"]])
             lines.append(_study_html(item) + "</article>")
