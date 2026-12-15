@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import unicodedata
 
+from . import table_inline
 from .guardrails import INLINE
 from .pipeline import SPLIT
 from .proof_layout import _reserve
@@ -107,7 +108,7 @@ def _near(values, expected):
         abs(float(a)-b) < .01 for a, b in zip(values, expected))
 
 
-def _readback(data, size, pin, strokes, lines):
+def _readback(data, size, pin, strokes, lines, *, inline=False):
     """Parse our own buffers only. Compare actual drawn cell outlines and text matrices."""
     from pypdf import PdfReader
 
@@ -124,8 +125,11 @@ def _readback(data, size, pin, strokes, lines):
                     _near(cm, item[1]) and _near(tm, [1, 0, 0, 1, 3, item[2]]) and
                     points == item[3], "wrong text or placement in PDF")
 
-    page.extract_text(visitor_text=check)
-    require(next(expected, None) is None, "missing table content")
+    if inline:
+        table_inline.verify(data, size, lines)
+    else:
+        page.extract_text(visitor_text=check)
+        require(next(expected, None) is None, "missing table content")
     # Just one local model matrix per q/Q pair. Each centered PDF
     # stroke must sit inside its clip with the prescribed physical clearance.
     observed = []
@@ -180,6 +184,8 @@ def _render(table, rows, mode, names, pin):
     canvas.setTitle("MedLoom | TABLE REGION ONLY | " + mode + " | UNREVIEWED")
     canvas.setSubject(pin)
     positions, strokes, text = {}, [], []
+    inline = "italic" in names
+    fit = table_inline.layout if inline else _lines
     for row, (box, angle) in zip(rows, placement, strict=True):
         x, y, right, bottom = box
         w, h = right - x, bottom - y
@@ -187,7 +193,7 @@ def _render(table, rows, mode, names, pin):
             w, h = h, w
         matrix = _matrix(box, angle, size[1])
         # Declared blanks keep the identical measured outline but emit no text.
-        points, lines = (None, []) if row.get("blank") else _lines(row, names, w, h)
+        points, lines = (None, []) if row.get("blank") else fit(row, names, w, h)
         canvas.saveState()
         canvas.transform(*matrix)
         if row["role"] == "cell":
@@ -204,13 +210,16 @@ def _render(table, rows, mode, names, pin):
             y0 = h - 2 - 1.2*points
             for i, line in enumerate(lines):
                 baseline = y0 - i*points*1.6
-                canvas.drawString(3, baseline, line)
-                text.append((line, matrix, baseline, points))
+                if inline:
+                    table_inline.draw(canvas, names, matrix, box, line, baseline, text)
+                else:
+                    canvas.drawString(3, baseline, line)
+                    text.append((line, matrix, baseline, points))
         canvas.restoreState()
         positions[row["id"]] = dict(bbox=box, rotated=angle, font_pt=points, lines=len(lines))
     canvas.save()
     data = buf.getvalue()
-    _readback(data, size, pin, strokes, text)
+    _readback(data, size, pin, strokes, text, inline=inline)
     return data, dict(page=1, size=size, positions=positions, pdf_sha256=digest(data))
 
 
@@ -254,9 +263,9 @@ def make_proofs(inputs, review, pin):
     form = dict(form, prepared_by=signed["prepared_by"], reviewer=signed["reviewer"],
                 checked_source_and_glossary=True, checked=dict.fromkeys(form["checked"], True))
     require(encode(form) == encode(signed), "stale or incomplete geometry review")
-    names = _font_names({"normal": ttf})
+    names = _font_names(ttf if isinstance(ttf, dict) else {"normal": ttf})
     files = {}
-    audit = dict(schema=1, purpose="table_region_only", geometry_sha256=form["geometry_sha256"],
+    audit = dict(schema=1, purpose=form["purpose"], geometry_sha256=form["geometry_sha256"],
                  review_sha256=pin, page=table["page"], book_page=table["book_page"],
                  table=table["table"], slots=table["slots"], status="needs_visual_review")
     for mode in _MODES:
@@ -270,12 +279,19 @@ def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     for key in ("batch", "layout", "grid", "rules", "glossary", "geometry", "parts", "font", "out"):
         cli.add_argument("--"+key, type=Path, required=True)
+    cli.add_argument("--source-pdf", type=Path)
+    cli.add_argument("--source-sha256")
+    cli.add_argument("--italic", type=Path)
     cli.add_argument("--review", type=Path)
     cli.add_argument("--expected")
     args = cli.parse_args(argv)
     try:
         inputs = prepare(args.batch, args.layout, args.grid, args.rules, args.glossary,
                          args.geometry, args.parts, args.font)
+        rich = (args.source_pdf, args.source_sha256, args.italic)
+        if any(arg is not None for arg in rich):
+            require(all(rich), "supply --source-pdf, --source-sha256 and --italic together")
+            inputs = table_inline.bind(inputs, *rich)
         files = make_proofs(inputs, args.review, args.expected)
         with publish(args.out) as staging:
             write_files(staging, files)
