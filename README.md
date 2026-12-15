@@ -20,7 +20,7 @@ python -m booktranslate release examples/demo/project.json --review examples/dem
 python -m booktranslate verify work/release
 ```
 
-1. Mở **`work/proof/proof.html`** để đối chiếu hai cột, tìm cảnh báo `F00001` và xem ba học liệu kèm liên kết về đúng đoạn.
+1. Mở **`work/proof/proof.html`**. Danh sách đối chiếu xếp **Lỗi chặn → Cảnh báo → Học liệu**. Dùng Tab và Enter để tới đúng mục (ví dụ `F00001`), chọn **Về danh sách** để trở lại đúng dòng. Mỗi học liệu có liên kết tới đoạn gốc. Mở liên kết không xác nhận cảnh báo hay duyệt nội dung.
 2. Mở **`work/release/reader.html`** để đọc bản tiếng Việt có bảng. Ba tệp trong `study/` lần lượt chứa MCQ, flashcard và cloze, mỗi loại một mẫu.
 3. Lệnh cuối kiểm lại danh sách và SHA-256 các tệp. Để đối chiếu với biên nhận đã lưu riêng, thêm `--expected <receipt_sha256>`.
 

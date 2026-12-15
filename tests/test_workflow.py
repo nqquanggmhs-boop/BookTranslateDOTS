@@ -711,12 +711,14 @@ class Workflow(unittest.TestCase):
                             self.assertFalse(assess(self.path).blocked)
 
     def test_unicode_rate_boundaries_keep_exact_raw_occurrences(self):
-        for slash in ("⁄", "∕"):
+        for slash in ("/", "⁄", "∕"):
             for whole, cut in [
                 (f"6 cm{slash}s", "6 cm"),
                 (f"6 cm {slash} s", f"6 cm {slash}"),
                 (f"6 <i>cm</i>{slash}s", "6 <i>cm</i>"),
                 (f"6 cm{slash}s{slash}h", f"6 cm{slash}s"),
+                (f"6 cm{slash}year", "6 cm"),
+                (f"6 cm{slash}s{slash}year", f"6 cm{slash}s"),
                 (f"6 cm{slash}{normalize('NFD', 'giây')}", "6 cm"),
             ]:
                 with self.subTest(whole=whole, cut=cut):
@@ -725,7 +727,8 @@ class Workflow(unittest.TestCase):
                     self.assertTrue(_whole_quote(text, whole))
             whole = f"6 cm{slash}s"
             self.assertTrue(_whole_quote(f"Tốc độ: {whole}; độ dài: 6 cm.", "6 cm"))
-            self.assertFalse(_whole_quote(f"Vận tốc: {whole}.", "6 cm/s"))
+            if slash != "/":
+                self.assertFalse(_whole_quote(f"Vận tốc: {whole}.", "6 cm/s"))
 
     def test_unicode_rates_are_indivisible_in_study_cli(self):
         source_path = self.directory / "source.json"
@@ -739,6 +742,9 @@ class Workflow(unittest.TestCase):
             ("6 <em>cm</em> ⁄ s", "6 <em>cm</em>", "6 <em>cm</em>/s"),
             (f"6 cm∕{normalize('NFD', 'giây')}∕h",
              f"6 cm∕{normalize('NFD', 'giây')}", "6 cm/s/h"),
+            ("6 cm/s/year", "6 cm/s", "6 cm/s/year"),
+            ("6 cm⁄s⁄year", "6 cm⁄s", "6 cm/s/year"),
+            ("6 cm∕s∕year", "6 cm∕s", "6 cm/s/year"),
         )
         for i, (whole, cut, equivalent_en) in enumerate(variants):
             row["text"] = f"Speed: {equivalent_en}."

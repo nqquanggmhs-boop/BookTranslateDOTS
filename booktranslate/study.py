@@ -33,7 +33,7 @@ _QUANTITY = re.compile(
 _DECORATION = re.compile(INLINE.pattern + "|" + _SUPER.pattern)
 _CLUSTER = re.compile(r"[^\u0300-\u036f][\u0300-\u036f]+")
 _SCRIPT_MARKER = {"<sup>": "^", "<sub>": "_"}
-_CONTINUATION = re.compile(r"\s*(?:[/·⋅%‰^_]|[–—−±-]\s*\d|(?:to|đến)\s*\d)")
+_CONTINUATION = re.compile(r"\s*(?:[/⁄∕·⋅%‰^_]|[–—−±-]\s*\d|(?:to|đến)\s*\d)")
 _NUMBER_SUFFIX = re.compile(r"(?:[.,:/]\d|[%‰])")
 _EMPHASIS = re.compile(r"</?(?:em|strong|i|b)>", re.I | re.ASCII)
 # Combining Grapheme Joiner and the Unicode Variation_Selector property.
