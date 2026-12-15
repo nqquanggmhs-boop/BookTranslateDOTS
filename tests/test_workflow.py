@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unicodedata import normalize
 from unittest.mock import patch
 
 from booktranslate.__main__ import main
@@ -453,6 +454,71 @@ class Workflow(unittest.TestCase):
             with self.subTest(text=text, quote=quote):
                 self.assertTrue(_whole_quote(text, quote))
 
+    def test_exact_quotes_keep_unicode_fractions_and_inline_boundaries(self):
+        for whole, cut in [
+            ("<em>không</em> lớn hơn 30 cm", "lớn hơn 30 cm"),
+            ("kh<b>o</b>\u0302ng lớn hơn 30 cm", "lớn hơn 30 cm"),
+            ("t<i>o</i>\u0302\u0301i đa 30 cm", "30 cm"),
+            ("không l<i>ơ</i>\u0301n hơn 30 cm", "30 cm"),
+            ("không lớn hơn <b>30 cm</b>", "30 cm"),
+            ("<b>20</b> đến 30 cm", "30 cm"),
+            ("20 đến <i>30</i> cm", "20"),
+            ("20 <strong>tới</strong> 30 cm", "30 cm"),
+            ("20 <strong>tới</strong> 30 cm", "20"),
+            ("3,<b>8</b> cm", "3,"), ("3.<i>8</i> cm", "3."),
+            ("3<em>,</em>8 cm", "3<em>,</em>"), ("3,8 cm", "3,"),
+            ("−,<i>8</i> cm", ",<i>8</i> cm"), ("-<i>.8</i> cm", "<i>.8</i> cm"),
+            ("+ .8 cm", ".8 cm"), ("<em>−</em> ,8e−2 cm", ",8e−2 cm"),
+            ("−0,8 cm", "0,8 cm"), ("−,8 cm", "8 cm"),
+            ("3.8e+2 cm", "3.8e+"), ("0.25e-4 cm", "0.25e-"),
+            ("0.25e−4 cm", "0.25e−"), ("0.25e−4 cm", "−4"),
+            ("1/2 cm", "2 cm"), ("1⁄2 cm", "2 cm"), ("1⁄2 cm", "1"),
+            ("1 ⁄ 2 cm", "2 cm"), ("1 / 2 cm", "2 cm"), ("1 ∕ 2 cm", "2 cm"),
+            ("10<sup>3</sup> cm", "3"), ("10<sup>3</sup> cm", "10"),
+            ("10<sup>−3</sup> cm", "−3"), ("10³ cm", "10"),
+            ("30 cm<sup>2</sup>/s", "30 cm"),
+            ("10 cm <i>trên</i> giờ", "10 cm"),
+            ("X<sub>0</sub>", "0"), ("X<sup>2</sup>", "2"), ("X²", "²"),
+            ("<sup>2+</sup>", "2"), ("<sup>2+</sup>", "2+"),
+            ("<sub>2−</sub>", "2"), ("2<sub>+</sub>", "2"),
+            ("X<sup><sub>2</sub></sup>", "2"),
+            ("10<sup>3</sup>", "10<sup>3"), ("<b>20</b> đến 30 cm", "20</b> đến 30 cm"),
+            ("1.2 × 10⁵ cm", "10⁵ cm"), ("1.2 × 10⁵ cm", "1.2"),
+            ("1 1⁄2 cm", "1⁄2 cm"),
+        ]:
+            text = f"Dải giấy: {whole}."
+            with self.subTest(whole=whole, cut=cut):
+                self.assertFalse(_whole_quote(text, cut))
+                self.assertTrue(_whole_quote(text, whole))
+
+        for text, valid in [
+            ("Dải <em>giấy</em> màu: 30 cm", "30 cm"),
+            ("Dải <b>20</b> đến 30 cm; bìa 30 cm.", "30 cm"),
+            ("Dải 1⁄2 cm; thẻ 2 cm.", "2 cm"),
+            ("<b>30 cm</b> trên mặt giấy.", "30 cm"),
+            ("Vị trí 1 và 2.", "1"),
+            ("Dải 3,<b>8</b> cm.", "3,<b>8</b>"),
+            ("Dải 3<em>,</em>8 cm.", "3<em>,</em>8"),
+            ("Dải 3,8 cm.", "3,8"), ("Mục 3. Mục 4.", "3."),
+            ("Dịch −,<i>8</i> cm.", "−,<i>8</i>"),
+            ("Mép trái −,8 cm; mép phải ,8 cm.", ",8 cm"),
+            ("Mép trái +.8 cm; mép phải .8 cm.", ".8 cm"),
+            ("Dải 3,8 cm; mục 3, mục 4.", "3,"),
+            ("Dải 0.25e−4 cm.", "0.25e−4"), ("Nhãn 3, 4, 5.", "3, 4, 5."),
+        ]:
+            with self.subTest(text=text, valid=valid):
+                self.assertTrue(_whole_quote(text, valid))
+
+        repeated = "330 cm. " * 1000
+        self.assertFalse(_whole_quote(repeated, "30 cm"))
+        self.assertTrue(_whole_quote(repeated + "30 cm.", "30 cm"))
+
+        # Canonical equivalence helps detect a bound but cannot invent a citation.
+        nfd = normalize("NFD", "không lớn hơn 30 cm")
+        self.assertTrue(_whole_quote(f"Dải: {nfd}.", nfd))
+        self.assertFalse(_whole_quote(f"Dải: {nfd}.", "không lớn hơn 30 cm"))
+        self.assertFalse(_whole_quote("<b>20</b> đến 30 cm", "20 đến 30 cm"))
+
     def test_numeric_boundaries_apply_to_all_three_study_formats(self):
         source_path = self.directory / "source.json"
         source = obj(source_path)
@@ -464,6 +530,16 @@ class Workflow(unittest.TestCase):
             ("at most 30 cm", "tối đa 30 cm", "30 cm"),
             ("not greater than 30 cm", "không lớn hơn 30 cm", "lớn hơn 30 cm"),
             ("no lower than 30 cm", "không thấp hơn 30 cm", "thấp hơn 30 cm"),
+            ("no greater than 30 cm", normalize("NFD", "không lớn hơn 30 cm"),
+             normalize("NFD", "lớn hơn 30 cm")),
+            ("<b>20</b> to 30 cm", "<b>20</b> đến 30 cm", "30 cm"),
+            ("n<b>o</b> greater than 30 cm", "kh<b>o</b>\u0302ng lớn hơn 30 cm", "lớn hơn 30 cm"),
+            ("3.<b>8</b> cm", "3,<b>8</b> cm", "3,"),
+            ("-.<i>8</i> cm", "−,<i>8</i> cm", ",<i>8</i> cm"),
+            ("-<i>.8</i> cm", "-<i>.8</i> cm", "<i>.8</i> cm"),
+            ("1⁄2 cm", "1⁄2 cm", "2 cm"),
+            ("10<sup>3</sup> cm", "10<sup>3</sup> cm", "10"),
+            ("<sup>2+</sup>", "<sup>2+</sup>", "2"),
             ("10 cm per hour", "10 cm trên giờ", "10 cm"),
         ]:
             row["text"] = f"Length: {en}."
@@ -479,8 +555,12 @@ class Workflow(unittest.TestCase):
                     self.drafts.write_bytes(encode({"schema": 1, "items": [candidate]}))
                     with self.subTest(vi=vi, kind=candidate["type"], excerpt=excerpt):
                         if excerpt == cut:
-                            with self.assertRaisesRegex(ValueError, "quote|cloze span"):
-                                assess(self.path)
+                            out = self.temp / (candidate["type"] + digest(vi.encode())[:12])
+                            for args in (("check", self.path),
+                                         ("release", self.path, "--review", self.approval)):
+                                error = self.cli(*args, "--out", out, code=2)
+                                self.assertRegex(error, "quote|cloze span")
+                                self.assertFalse(out.exists())
                         else:
                             self.assertFalse(assess(self.path).blocked)
 

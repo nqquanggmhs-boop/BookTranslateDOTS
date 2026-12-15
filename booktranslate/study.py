@@ -1,16 +1,23 @@
 """Validate human-authored drafts. This module is not a clinical content generator."""
 from __future__ import annotations
 
+from array import array
 import re
+import unicodedata as ud
 
-from .guardrails import Rules, _LIMIT, _NAMES, _NUMBER, check_terms
+from .guardrails import INLINE, Rules, _LIMIT, _NAMES, _NUMBER, _SUPER, check_terms, inline_tags
 from .storage import fields, identifier, plain, require, version
 
 
 # Reuse the translator's comparison vocabulary and units. Unlike normalizing
 # quantities for translation, these offsets must refer to the original string.
-_UNIT_NAME = rf"(?:{_NAMES})(?!\w)(?:\^[+-]?\d+)?"
-_VALUE = rf"(?:[+−–—-]\s*)?{_NUMBER.pattern}(?:\s*{_UNIT_NAME})?(?:\s*[%‰‱])?"
+_UNIT_NAME = rf"(?:{_NAMES})(?!\w)(?:\s*\^\s*[+−-]?\s*\d+)?"
+_JOIN = re.compile(r"[/⁄∕^_]")
+_SCALAR = rf"(?:[+−–—-]\s*)?{_NUMBER.pattern}"
+# Simple fractions, mixed fractions, indices and scientific notation.
+_LINK = rf"(?:{_JOIN.pattern}|(?<=\s)\d+\s*[/⁄∕]|[×x*]\s*10\s*\^)"
+_VALUE = rf"{_SCALAR}(?:\s*{_LINK}\s*{_SCALAR})?(?:\s*{_UNIT_NAME})?(?:\s*[%‰‱])?"
+_INDEX = re.compile(r"(?:[^\W\d_]\s*)?[\^_]\s*(?:[+−±∓-]\s*)?\d+")
 _RATE = rf"(?:\s*(?:/|per\b|trên\b)\s*{_UNIT_NAME})+"
 _QUANTITY = re.compile(
     rf"(?P<limit>{_LIMIT}\s*)?"
@@ -20,11 +27,77 @@ _QUANTITY = re.compile(
 )
 
 
+# Only project for *checking* boundaries. Never normalize the stored words, the
+# quoted evidence, or its hash. Each offset maps a raw character boundary to
+# its matching position; an interior cut in a tag/combining cluster is invalid.
+_DECORATION = re.compile(INLINE.pattern + "|" + _SUPER.pattern)
+_CLUSTER = re.compile(r"[^\u0300-\u036f][\u0300-\u036f]+")
+_SCRIPT_MARKER = {"<sup>": "^", "<sub>": "_"}
+_CONTINUATION = re.compile(r"\s*(?:[/·⋅%‰^_]|[–—−±-]\s*\d|(?:to|đến)\s*\d)")
+_NUMBER_SUFFIX = re.compile(r"(?:[.,:/]\d|[%‰])")
+
+
+def _project(text: str, pattern: re.Pattern[str]) -> tuple[str, array | None]:
+    pieces, offsets = [], array("i")
+    cursor = size = 0
+    for token in pattern.finditer(text):
+        untouched = text[cursor:token.start()]
+        pieces.append(untouched)
+        offsets.extend(range(size, size + len(untouched)))
+        size += len(untouched)
+        raw = token[0]
+        if INLINE.fullmatch(raw):
+            visible = _SCRIPT_MARKER.get(raw, "")
+        elif _SUPER.fullmatch(raw):
+            visible = "^" + ud.normalize("NFKC", raw)
+        else:
+            visible = ud.normalize("NFC", raw)
+        offsets.append(size)
+        offsets.extend([-1] * (len(raw) - 1))
+        pieces.append(visible)
+        size += len(visible)
+        cursor = token.end()
+    if not pieces:
+        return text, None
+    pieces.append(text[cursor:])
+    offsets.extend(range(size, size + len(text) - cursor + 1))
+    return "".join(pieces), offsets
+
+
+def _quantity_view(text: str) -> tuple[str, array | None]:
+    # A formatting tag can sit between a base letter and its combining mark.
+    # Project the tags first, then compose clusters on visible text. A cut
+    # inside either remains invalid when mapping back to the raw evidence.
+    visible, raw = _project(text, _DECORATION)
+    view, clusters = _project(visible, _CLUSTER)
+    if raw is None:
+        return view, clusters
+    if clusters is not None:
+        for i, offset in enumerate(raw):
+            if offset >= 0:
+                raw[i] = clusters[offset]
+    return view, raw
+
+
 def _interior_cuts(text: str) -> bytearray:
-    """Mark only cuts inside a limit, range or rate, not ordinary standalone values."""
+    """Protect qualified and compound quantities without merging standalone values."""
+    # A one-for-one sign mapping keeps offsets valid for scientific notation.
+    text = text.replace("−", "-")
     cuts = bytearray(len(text) + 1)
+    # A quote can end on the decimal separator itself, even when a tag
+    # separates it from the next digit. Do not bind ordinary punctuation
+    # or the units of every standalone value to the preceding number.
+    # Include the sign even for a leading decimal separator (e.g. −,8).
+    for m in re.finditer(_SCALAR, text):
+        width = m.end() - m.start() - 1
+        if width:
+            cuts[m.start() + 1:m.end()] = b"\1" * width
     for m in _QUANTITY.finditer(text):
-        if any(m.group("limit", "rate", "interval")):
+        if (any(m.group("limit", "rate", "interval"))
+                or _JOIN.search(text, m.start(), m.end())):
+            cuts[m.start() + 1:m.end()] = b"\1" * (m.end() - m.start() - 1)
+    if "^" in text or "_" in text:
+        for m in _INDEX.finditer(text):
             cuts[m.start() + 1:m.end()] = b"\1" * (m.end() - m.start() - 1)
     return cuts
 
@@ -34,22 +107,37 @@ def _whole_quote(text: str, quote: str) -> bool:
     if not quote or quote != quote.strip():
         return False
     numeric = any(c.isdigit() for c in quote)
-    cuts = _interior_cuts(text) if numeric else None
+    if numeric and "<" in quote and not inline_tags(quote)[1]:
+        return False
+    view, offsets = _quantity_view(text) if numeric else (text, None)
+    cuts = _interior_cuts(view) if numeric else None
     for match in re.finditer(re.escape(quote), text):
-        if cuts is not None and (cuts[match.start()] or cuts[match.end()]):
+        start, end = match.span()
+        if offsets is not None:
+            start, end = offsets[start], offsets[end]
+            if start < 0 or end <= start:
+                continue
+        if cuts is not None and (cuts[start] or cuts[end]):
             continue
-        left, right = text[:match.start()], text[match.end():]
-        if (quote[0].isalnum() and left and left[-1].isalnum()
-                or quote[-1].isalnum() and right and right[0].isalnum()):
+        # No prefix/suffix copies per occurrence: a short answer may be a
+        # substring of thousands of other measurements on a single page.
+        first, last = view[start], view[end - 1]
+        prev = view[start - 1] if start else ""
+        following = view[end:end + 1]
+        if first.isalnum() and prev.isalnum() or last.isalnum() and following.isalnum():
             continue
-        if quote[0].isdigit() and re.search(r"(?:\d[.,:/]|[<>≤≥±+−–—-])\s*$", left):
+        if first.isdigit():
+            pos = start
+            while pos and view[pos - 1].isspace():
+                pos -= 1
+            if pos and (view[pos - 1] in "<>≤≥±+−–—-" or
+                        pos >= 2 and view[pos - 2].isdigit() and view[pos - 1] in ".,:/"):
+                continue
+        if first in ".," and prev.isdigit():
             continue
-        if quote[:1] in (".", ",") and left[-1:].isdigit():
+        if numeric and _CONTINUATION.match(view, end):
             continue
-        if numeric and re.match(
-                r"\s*(?:[/·⋅%‰^]|[–—−±-]\s*\d|(?:to|đến)\s*\d)", right):
-            continue
-        if quote[-1].isdigit() and re.match(r"(?:[.,:/]\d|[%‰])", right):
+        if last.isdigit() and _NUMBER_SUFFIX.match(view, end):
             continue
         return True
     return False
