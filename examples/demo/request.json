@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "fingerprint": "da996d9ba80b18af988522da0192b5bf321a51d630b08795eaca446914891103",
+  "targets": {
+    "a2": {
+      "mcq": 1,
+      "flashcard": 2
+    },
+    "a4": {
+      "cloze": 1
+    },
+    "a8": {
+      "flashcard": 1
+    },
+    "b2": {
+      "cloze": 1
+    }
+  }
+}

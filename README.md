@@ -24,6 +24,22 @@ python -m booktranslate verify work/release
 
 Ví dụ là **mô hình giấy giả lập**: 2 chương, 4 trang có đoạn, 11 phân đoạn. Quyết định `DEMO_ONLY` chỉ khớp bộ mẫu, không phải chứng nhận chuyên môn. Mỗi lần chạy chọn **thư mục đích mới**; lệnh từ chối ghi đè.
 
+## Lập kế hoạch học liệu từ bản đã duyệt
+
+Sau khi chạy ví dụ trên, thay `SHA_DA_LUU` bằng `receipt_sha256` đã lưu riêng lúc `release`:
+
+```sh
+python -m booktranslate plan examples/demo/project.json --release work/release --expected SHA_DA_LUU --request examples/demo/request.json --out work/plan
+```
+
+Mở `work/plan/plan.json`: ví dụ giao **1 câu trắc nghiệm, 3 thẻ ôn và 2 thẻ điền khuyết** từ 4 đoạn. Đây là số lượng cần soạn, không phải học liệu đã tạo hoặc đã duyệt.
+
+Với sách của mình, dùng [mẫu yêu cầu](examples/demo/request.json) ngoài Git. Lấy `fingerprint` và ID đoạn từ `book.json` đã duyệt. Với mỗi ID trong `targets`, ghi số lượng cho từng loại cần soạn (`mcq`, `flashcard`, `cloze`), số nguyên từ 1 đến 1.000.000. Bỏ loại không cần. Không có tỷ lệ mặc định. Chọn đoạn đủ căn cứ; mã lạ, khóa lặp hoặc mục `reference` làm dừng cả lệnh.
+
+Giữ nguyên cả dự án và thư mục đã xuất. Lệnh kiểm biên nhận, chạy lại QA và kiểm quyết định duyệt. Dự án phải tái tạo đúng bản đã xuất, kể cả hình và HTML. Nếu khác, kiểm tra phiên bản công cụ và dữ liệu thay vì tự thay mã đã lưu. Chọn đích mới bên ngoài thư mục bản đã duyệt.
+
+Kế hoạch lưu số lượng theo thứ tự nguồn, chương, trang, mã đoạn, tọa độ bảng/hình nếu có, SHA-256 của nguyên văn và trường `vi` trước khi bỏ dấu ngắt, mã băm bộ quy tắc và biên nhận. Lưu riêng `plan_sha256` để đối chiếu. Giữ kế hoạch riêng tư dù không chứa nguyên văn hay đáp án. Kế hoạch chưa ràng buộc `drafts.json`: khi thêm học liệu phải kiểm tra, phản biện và duyệt chuyên môn lại.
+
 ## Dùng nguồn của mình
 
 Tạo dự án ở thư mục riêng, **ngoài checkout Git**. Chọn **một** đầu vào:

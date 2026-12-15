@@ -11,6 +11,7 @@ from .adapters import initialize
 from .checkpoint import checkpoint, progress, resume
 from .export import proof_files, release_files, verify
 from .pipeline import assess, prepare
+from .planning import plan
 from .storage import decode, digest, publish, read, write_files
 
 
@@ -26,6 +27,7 @@ def parser() -> argparse.ArgumentParser:
         ("resume", "restore a missing draft from a pinned checkpoint"),
         ("check", "write a bilingual proof, QA report and pending review"),
         ("release", "recheck and export only an approved snapshot"),
+        ("plan", "allocate study work from a pinned, reviewed release"),
         ("verify", "verify release inventory and hashes"),
     ]:
         sub = commands.add_parser(name, help=help_text)
@@ -44,6 +46,10 @@ def parser() -> argparse.ArgumentParser:
             sub.add_argument("--first", type=int)
             sub.add_argument("--last", type=int)
             sub.add_argument("--assets", type=Path)
+        elif name == "plan":
+            sub.add_argument("--release", type=Path, required=True, help="reviewed output directory")
+            sub.add_argument("--expected", required=True, help="trusted SHA256 of receipt.json")
+            sub.add_argument("--request", type=Path, required=True, help="study counts by segment")
         elif name == "release":
             sub.add_argument("--review", type=Path, required=True, help="completed review.json")
     return cli
@@ -62,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
                 result.update(pdf_page_marker_only=markers)
         elif args.cmd == "verify":
             result.update(status="verified", receipt_sha256=verify(args.path, args.expected))
+        elif args.cmd == "plan":
+            result.update(plan(args.path, args.release, args.expected, args.request, args.out))
         elif args.cmd == "progress":
             result.update(progress(args.path))
         elif args.cmd == "checkpoint":
@@ -90,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.cmd == "release":
                     verify(temp, result["receipt_sha256"])
     except (ValueError, OSError, RecursionError, OverflowError) as exc:
-        if args.cmd in ("progress", "checkpoint", "resume") and isinstance(exc, OSError):
+        if args.cmd in ("progress", "checkpoint", "resume", "plan") and isinstance(exc, OSError):
             print("booktranslate: local I/O error; check paths and permissions", file=sys.stderr)
         else:
             print(f"booktranslate: {exc}", file=sys.stderr)
