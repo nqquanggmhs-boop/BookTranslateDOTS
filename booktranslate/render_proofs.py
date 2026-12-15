@@ -183,7 +183,7 @@ class _Proof:
         para.drawOn(self.canvas, x + 2, self.height - y - height + 2)
         self.record(row["id"])
 
-    def image(self, image, spec, labels, x, y, scale):
+    def image(self, image, spec, labels, x, y, scale, raster=False):
         left, top, right, bottom = spec["bbox"]
         width, height = (right-left)*scale, (bottom-top)*scale
         # ReportLab drawImage keys its XObjects by RGB bytes/mask, not width
@@ -192,6 +192,9 @@ class _Proof:
         self.canvas.drawInlineImage(image, x, self.height-y-height, width, height)
         if spec["policy"] == "tier1":
             for label in labels:
+                if raster:  # already localized inside the verified image
+                    self.record(label["id"])
+                    continue
                 l, t, r, b = label["bbox"]
                 block = _text(label, label["translation"], self.names,
                               (r-l)*scale, (b-t)*scale)
@@ -215,7 +218,7 @@ def _key(row):
     return row["text"] + " : " + row["translation"]
 
 
-def _both(run, layout, plates, names, audit, review_sha, observed_masks):
+def _both(run, layout, plates, names, audit, review_sha, observed_masks, raster=None):
     fixed, flow = (_Proof(mode, names, audit) for mode in ("original", "reflow"))
     if review_sha is not None:
         for proof in (fixed, flow):
@@ -257,15 +260,19 @@ def _both(run, layout, plates, names, audit, review_sha, observed_masks):
                     if spec["policy"] != "tier1":
                         content.extend((s, _text(s, _key(s), names, width)) for s in labels)
                     x, y, r, b = spec["bbox"]
-                    image, changed = _clean_art(run.source.assets[row["asset"]], spec, labels)
-                    if spec["policy"] == "tier1":
-                        observed_masks[row["id"]] = _mask_facts(row, image, changed)
-                    fixed.image(image, spec, labels, x, y, 1)
+                    localized = raster is not None and spec["policy"] == "tier1"
+                    if localized:
+                        image = raster.image(row["id"])
+                    else:
+                        image, changed = _clean_art(run.source.assets[row["asset"]], spec, labels)
+                        if spec["policy"] == "tier1":
+                            observed_masks[row["id"]] = _mask_facts(row, image, changed)
+                    fixed.image(image, spec, labels, x, y, 1, localized)
                     scale = min(1, width / (r - x))
                     art_height = (b-y)*scale + 6
                 top = flow.reserve(art_height + sum(block[1] for _, block in content), number)
                 if art_height:
-                    flow.image(image, spec, labels, (595 - (r-x)*scale)/2, top, scale)
+                    flow.image(image, spec, labels, (595 - (r-x)*scale)/2, top, scale, localized)
                     image.close()
                     top += art_height
                 for item, block in content:
@@ -355,6 +362,10 @@ def render(project: Path, layout: Path, fonts: dict[str, Path], out: Path,
     require(not direct or review_raw is not None,
             "Tier 1 requires independent mask review; run --inspect-masks")
     require(direct or review_raw is None, "no Tier 1 masks to review")
+    return _pair(run, plan, figures, plates, layout_sha, fonts, out, review_raw)
+
+
+def _pair(run, plan, figures, plates, layout_sha, fonts, out, review_raw, raster=None):
     _dependencies()
     buffers = {key: read(path, 16 * 1024 * 1024) for key, path in fonts.items()}
     audit = {"schema": 1, "fingerprint": run.report["fingerprint"], "layout_sha256": layout_sha,
@@ -363,8 +374,12 @@ def render(project: Path, layout: Path, fonts: dict[str, Path], out: Path,
              "segments": {s["id"]: {"original": [], "reflow": []} for s in run.segments}}
     observed_masks = {}
     review_sha = digest(review_raw) if review_raw is not None else None
-    files = _both(run, plan, plates, _font_names(buffers), audit, review_sha, observed_masks)
-    if direct:
+    if raster is not None:
+        require(audit["fonts"]["normal"] == raster.font_sha256, "label font changed")
+    files = _both(run, plan, plates, _font_names(buffers), audit, review_sha, observed_masks, raster)
+    if raster is not None:
+        files["label-reviews.json"] = review_raw
+    elif review_raw is not None:
         _require_mask_review(run, layout_sha, observed_masks, decode(review_raw))
         files["mask-reviews.json"] = review_raw
     require(all(pages for ref in audit["segments"].values() for pages in ref.values()),

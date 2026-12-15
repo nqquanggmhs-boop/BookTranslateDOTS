@@ -29,6 +29,33 @@ python -m booktranslate.render_proofs job/project.json --layout plan.json --insp
 - Người kiểm thứ hai đối chiếu **từng trang nguồn**, kể cả trang không có hình: đối chiếu các băm của lô/bản đồ/tệp thuật ngữ, kiểm ID, loại, số phần nối, hình và tọa độ nhãn, các ô bảng và chỉ dẫn ngay trong ảnh. Nếu thiếu, sửa lô/bản đồ trước, nhập lại và kiểm lại. Không sửa `inventory`. Trên bản sao `scope.json` của `census/candidate.json`, điền `prepared_by`, `reviewer` khác nhau; chỉ khi đạt mới đặt `checked_against_source` và `checked_glossary` thành `true`.
 - Kiểm [mặt nạ Tier 1](render-proofs.md) rồi lưu phiếu riêng `ink.json`. Nếu không có Tier 1, bỏ lệnh kiểm mặt nạ và tùy chọn `--mask-reviews` ở cả hai bước sau. Dùng cùng định danh người chuẩn bị trên cả ba phiếu, không tự duyệt. Lấy các mã SHA-256 tin cậy từ người kiểm (dạng chữ thường; ví dụ `Get-FileHash` trên Windows). Không tự điền hoặc ghim các phiếu chưa đối chiếu.
 
+### Trường hợp nhãn xoay hoặc nhiều dòng
+
+Nếu có nhãn xoay 90°/270° hoặc xuống dòng, giữ nguyên bước đếm và duyệt `scope.json` nhưng **thay** `--inspect-masks` bằng quy trình [đối chiếu từng nhãn](label-masks.md) cho **tất cả** hình Tier 1 trong lô, kể cả hình chỉ có chữ ngang. Không đổi tầng để bỏ qua lỗi.
+
+Ví dụ cho hình `model`: thay bằng ID chú thích thực ở cả lệnh và tên thư mục. Đối chiếu hai PNG, người kiểm độc lập điền từng nhãn trên **bản sao** `labels/model/review.json` từ `labels/model/preview/review.json`. Người chuẩn bị phải trùng với `scope.json`.
+
+```sh
+python -m booktranslate.label_masks job/project.json --figure model --font Regular.ttf --out labels/model/preview
+# Dừng để kiểm độc lập và lưu phiếu riêng trước khi chạy tiếp.
+python -m booktranslate.label_masks job/project.json --figure model --font Regular.ttf --preview labels/model/preview --review labels/model/review.json --out labels/model/checked
+```
+
+Lập `labels/index.json`. Thay tên minh họa bằng SHA-256 chữ thường của **tệp nguyên byte**: `scope.json`, `plan.json` và `labels/<id>/checked/mask-receipt.json` cho từng hình Tier 1.
+
+```json
+{
+  "schema": 1,
+  "coverage_sha256": "SHA_SCOPE",
+  "layout_sha256": "SHA_PLAN",
+  "receipts": {"model": "SHA_RECEIPT_MODEL"}
+}
+```
+
+Nhận mã băm độc lập `SHA_INDEX` của `labels/index.json`. Ở **cả bước 3 và 4**, thay `--mask-reviews ink.json` bằng `--label-reviews labels/index.json --label-pin SHA_INDEX`. Giữ nguyên các thư mục, chỉ mục và mã băm để kiểm lại.
+
+Lệnh tái tạo ảnh từ dự án, font và bản dịch hiện hành, đối chiếu với từng phiếu trước khi nhúng. Hai PDF phải chứa đúng điểm ảnh đã duyệt, không đổi phần ngoài vùng chữ, không in đè nhãn lần hai. Nhãn trong ảnh không phải lớp chữ tìm kiếm được. Hình Tier 1 rộng hơn 507 pt sẽ dừng vì bản dàn lại sẽ phải thu nhỏ chữ. Kiểm riêng cả hai trang đã dựng; công cụ không nhận diện được nhãn thiếu trong danh mục hay tự xác nhận ý nghĩa. Chỉ mục được chép vào `proofs/label-reviews.json`; `bundle_scope.label_reviews_sha256` ràng buộc cả hai phiếu với chỉ mục đó. Đây không phải chữ ký số hay duyệt chuyên môn.
+
 ## 3. Xem hai bản và đánh giá riêng
 
 ```sh
@@ -55,8 +82,8 @@ Lệnh dựng lại hai PDF rồi kiểm lại băm, ánh xạ, thứ tự chữ
 Dùng Python 3.12, font TTF cục bộ có quyền nhúng đủ ký tự (thêm `--bold`, `--italic`, `--bold-italic` khi cần). Thử đầu cuối với ReportLab 4.4.10, Pillow 13.0.0, pypdf 6.21.4 và DejaVu Serif. Không tự tải gói hoặc font. Đặt biến `MEDLOOM_TEST_FONT` tới TTF để chạy thử trên Windows. Môi trường chỉ có thư viện chuẩn **bỏ qua** thử PDF thật, không được tính là đã kiểm đầu cuối.
 
 ```sh
-python -B -m unittest tests.test_proof_bundle -v
-python -B -S -m unittest tests.test_proof_bundle -v
+python -B -m unittest tests.test_proof_bundle tests.test_mask_proofs -v
+python -B -S -m unittest tests.test_proof_bundle tests.test_mask_proofs -v
 ```
 
-Mẫu giấy kiểm khôi phục nháp, mặt nạ, hai trang có chữ ngắt cột, nhãn và ô bảng. Chỉ bộ thử mới giả lập quyết định trên dữ liệu trung tính. Đối chiếu chữ chuẩn hóa Unicode và bỏ khoảng trắng, không chứng minh chữ có đủ độ tương phản hay không bị che. Chưa hỗ trợ lô không có đối tượng thị giác, một đoạn chia nhiều trang đích, bảng gộp/xoay, mặt nạ phức tạp hoặc công cụ kết xuất khác. Gặp trường hợp chưa hỗ trợ thì dừng và giữ nguyên bản gốc. Xem #20 và #26 trước khi áp dụng trên toàn tài liệu.
+Mẫu giấy kiểm khôi phục nháp, mặt nạ, hai trang có chữ ngắt cột, nhãn và ô bảng. Chỉ bộ thử mới giả lập quyết định trên dữ liệu trung tính. Đối chiếu chữ chuẩn hóa Unicode và bỏ khoảng trắng, không chứng minh chữ có đủ độ tương phản hay không bị che. Chưa hỗ trợ lô không có đối tượng thị giác, một đoạn chia nhiều trang đích, bảng gộp/xoay, mặt nạ nhiều dải hoặc nền không phẳng cho nhãn xoay, hoặc công cụ kết xuất khác. Gặp trường hợp chưa hỗ trợ thì dừng và giữ nguyên bản gốc. Xem #20 và #26 trước khi áp dụng trên toàn tài liệu.
