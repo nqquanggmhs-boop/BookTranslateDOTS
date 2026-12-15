@@ -287,3 +287,28 @@ class Mixed(unittest.TestCase):
         with patch.object(chapter_appendix, "_write", damaged):
             self.assertEqual(main(self.arguments(self.request, appendix=True)), 2)
         self.assertFalse(self.out.exists())
+
+    def test_unmodeled_outline_action_metadata_holds_even_with_valid_local_destinations(self):
+        from pypdf import PdfReader, PdfWriter
+        from pypdf.generic import NameObject
+        from booktranslate import chapter_appendix
+
+        self.fixture()
+        unmodified = chapter_appendix._write
+
+        def marked(inputs, outline, title, subject):
+            raw = unmodified(inputs, outline, title, subject)
+            writer = PdfWriter(clone_from=PdfReader(BytesIO(raw), strict=True))
+            action = writer.root_object["/Outlines"]["/First"]["/A"]
+            # An inert private key, not a second destination or executable action.
+            action[NameObject("/MedLoomTestMarker")] = NameObject("/Neutral")
+            packet = BytesIO()
+            writer.write(packet)
+            reopened = PdfReader(BytesIO(packet.getvalue()), strict=True)
+            self.assertEqual([(entry.title, reopened.get_destination_page_number(entry))
+                              for entry in reopened.outline], outline)
+            return packet.getvalue()
+
+        with patch.object(chapter_appendix, "_write", marked):
+            self.assertEqual(main(self.arguments(self.request, appendix=True)), 2)
+        self.assertFalse(self.out.exists())
