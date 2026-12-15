@@ -272,6 +272,8 @@ def make_proofs(inputs, review, pin):
             trial[mode] = table_links.inspect(data, 1, record["size"], rows,
                                               positions=record["positions"], pins=pins)
         checks = {f"link:{p['ordinal']}": False for p in pins}
+        if "source_remap" in form:
+            checks["shared-link-remap"] = False
         form = dict(form, link_plan=trial, checked={**form["checked"], **checks})
     if review is None and pin is None:
         return {"table-review.json": encode(form)}
@@ -292,6 +294,8 @@ def make_proofs(inputs, review, pin):
                  table=table["table"], slots=table["slots"], status="needs_visual_review")
     if "source_links" in form:
         audit.update(source_links=form["source_links"], source_pdf_sha256=form["source_pdf_sha256"])
+    if "source_remap" in form:
+        audit.update(source_remap=form["source_remap"], remap_sha256=form["remap_sha256"])
     for mode in _MODES:
         data, audit[mode] = _render(table, rows, mode, names, pin, form.get("link_plan", {}).get(mode))
         files[f"table-{mode}.pdf"] = data
@@ -308,16 +312,20 @@ def main(argv=None):
     cli.add_argument("--italic", type=Path)
     cli.add_argument("--linked-footnotes", action="store_true",
                      help="strictly measured same-page internal references to table footnotes")
+    cli.add_argument("--shared-note-map", type=Path,
+                     help="explicit pinned mapping of named GoTo links with a common landing point")
     cli.add_argument("--review", type=Path)
     cli.add_argument("--expected")
     args = cli.parse_args(argv)
     try:
+        require(args.shared_note_map is None or args.linked_footnotes,
+                "--shared-note-map requires --linked-footnotes")
         inputs = prepare(args.batch, args.layout, args.grid, args.rules, args.glossary,
                          args.geometry, args.parts, args.font)
         rich = (args.source_pdf, args.source_sha256, args.italic)
         if args.linked_footnotes or any(arg is not None for arg in rich):
             require(all(rich), "supply --source-pdf, --source-sha256 and --italic together")
-            inputs = table_inline.bind(inputs, *rich, linked=args.linked_footnotes)
+            inputs = table_inline.bind(inputs, *rich, linked=args.linked_footnotes, remap_file=args.shared_note_map)
         files = make_proofs(inputs, args.review, args.expected)
         with publish(args.out) as staging:
             write_files(staging, files)

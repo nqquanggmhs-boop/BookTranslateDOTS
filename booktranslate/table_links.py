@@ -90,10 +90,11 @@ def _hit(doc, page, number, point, rect, xyz, action):
 
     link = k.FPDFLink_GetLinkAtPoint(page, *point)
     box = k.FS_RECTF()
-    require(link and k.FPDFLink_GetAnnotRect(link, box)
-            and all(abs(a-b) < .001 for a, b in zip(
-                (box.left, box.bottom, box.right, box.top), rect, strict=True)),
-            "PDFium cannot hit the expected annotation")
+    require(link and k.FPDFLink_GetAnnotRect(link, box), "PDFium cannot hit the expected annotation")
+    bottom, top = sorted((box.bottom, box.top))
+    require(all(abs(a-b) < .001 for a, b in zip(
+                (box.left, bottom, box.right, top), rect, strict=True)),
+            "PDFium link hit differs from expected rectangle")
     operation = k.FPDFLink_GetAction(link)
     require(bool(operation) == action, "ambiguous action")
     if action:
@@ -119,12 +120,42 @@ def _contains(box, point, gap=0):
     return box[0]-gap < x < box[2]+gap and box[1]-gap < y < box[3]+gap
 
 
-def _spots(page, rows, positions, h, image):
+def _intersects(a, b):
+    return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
+
+
+def _source_slot(area, zone, anchor, slots, ink, remap):
+    if remap:
+        require(sum(_intersects(area, glyph) for glyph in ink) == 1
+                and _contains(zone, anchor[:2]) and _contains(zone, anchor[2:]),
+                "shared link touches multiple glyphs or has no owning cell")
+    if _contains(zone, area[:2]) and _contains(zone, area[2:]):
+        return 0
+    require(remap and zone in slots, "ambiguous link rectangle")
+    # Some genuine rectangles draw slightly through one shared row/column edge.
+    # Only an explicit remap can attest this, and only into an adjacent cell
+    # strip with zero extra glyph ink. Do not widen/move the output hotspot.
+    spills = [zone[0]-area[0], zone[1]-area[1], area[2]-zone[2], area[3]-zone[3]]
+    crossing = [(i, v) for i, v in enumerate(spills) if v > 0]
+    require(len(crossing) == 1 and crossing[0][1] <= .15
+            and all(v < 0 for i, v in enumerate(spills) if i != crossing[0][0]),
+            "shared source link exceeds one-edge clearance")
+    edge, excess = crossing[0]
+    strip = list(area)
+    strip[(edge+2)%4] = zone[edge]
+    neighbors = [slot for slot in slots if slot != zone and _intersects(slot, strip)]
+    require(len(neighbors) == 1
+            and all(neighbors[0][i] <= v if i < 2 else v <= neighbors[0][i]
+                    for i, v in enumerate(strip)), "shared source link crosses an unmeasured strip")
+    return excess
+
+
+def _spots(page, rows, positions, h, image, verify_ink=None):
     """Identify the exact script character by its offset, size and raised baseline."""
     from pypdfium2 import raw as k
 
     tx = page.get_textpage()
-    anchors, notes = {}, {}
+    anchors, notes, markers = {}, {}, []
     try:
         require(tx.count_chars() <= 50000, "excessive text")
         chars = [(i, chr(k.FPDFText_GetUnicode(tx, i)), tx.get_charbox(i))
@@ -156,6 +187,8 @@ def _spots(page, rows, positions, h, image):
                     require(k.FPDFText_GetCharOrigin(tx, i, x, y)
                             and cos(k.FPDFText_GetCharAngle(tx, i)+radians(angle)) > .9999,
                             "unexpected marker direction")
+                    if i == index:
+                        origin = [x.value, y.value]
                     baseline.append({0: y.value, 90: -x.value, 270: x.value}[angle])
                 require(0 < k.FPDFText_GetFontSize(tx, index) < k.FPDFText_GetFontSize(tx, neighbor)
                         and baseline[0] > baseline[1]+.15, "not a raised footnote")
@@ -164,6 +197,9 @@ def _spots(page, rows, positions, h, image):
                         and image.crop((floor(x*2), floor((h-v)*2), ceil(u*2),
                                         ceil((h-y)*2))).getextrema()[0] < 180,
                         "unpainted or displaced marker")
+                role = "target" if row["role"] == "foot" else "anchor"
+                markers.append((f"{role}:{mark if role == 'target' else uid}", role, mark,
+                                index, list(box), angle, origin))
                 if row["role"] == "foot":
                     require(mark not in notes, "duplicate footnote marker")
                     notes[mark] = list(box)
@@ -172,23 +208,34 @@ def _spots(page, rows, positions, h, image):
                     anchors[uid] = (mark, list(box), zone)
         require(0 < len(anchors) <= 64 and {m for m, _, _ in anchors.values()} == notes.keys(),
                 "unmatched superscript or footnote")
-        centers = [_center(box) for _, _, box in chars]
-        return anchors, notes, centers
+        ink = [box for _, _, box in chars]
+        slots = [[l, h-b, r, h-t] for row in rows if row["role"] == "cell"
+                 for l, t, r, b in [(positions[row["id"]] if positions else row)["bbox"]]]
+        if verify_ink is not None:
+            verify_ink(tx, markers)
+        return anchors, notes, ink, slots
     finally:
         tx.close()
 
 
-def _targets(pdf, p, doc, page, number, size, anchors, notes, centers, source):
+def _targets(pdf, p, doc, page, number, size, anchors, notes, ink, slots, source, remap):
     """One source annotation per marker; repeated references must agree on one target."""
     from pypdf.generic import IndirectObject, TextStringObject
 
-    census = _links(p, page, "", number, *size, True)
+    if remap is not None:
+        from .table_link_remap import census as remap_census
+
+        census, dests, labels = remap_census(p, page, size)
+    else:
+        census = _links(p, page, "", number, *size, True)
+        dests = [_destination(ref.get_object()) for ref in p["/Annots"]] if census else []
+        labels = None
     require(census and len(census["rects_pdf_pt"]) == len(anchors), "footnote census mismatch")
     refs = p["/Annots"]
     require(all(type(r) is IndirectObject for r in refs) and len(set(refs)) == len(refs),
             "duplicate or direct annotation")
-    dests = [_destination(ref.get_object()) for ref in refs]
     names = {str(v) for v in dests if type(v) is TextStringObject}
+    require(remap is None or remap["names"].keys() == names, "shared named target census differs")
     targets = _named(pdf, names) if names else {}
     result, matched, destinations = [], set(), {}
     for i, (ref, raw, rect) in enumerate(zip(refs, dests, census["rects_pdf_pt"], strict=True)):
@@ -202,26 +249,34 @@ def _targets(pdf, p, doc, page, number, size, anchors, notes, centers, source):
         matched.add(uid)
         mark, a, zone = anchors[uid]
         # Apply the same tests to both physical rectangles, including rounding near edges.
+        overhang = 0
         for boxes in (census["rects_pdf_pt"], census["pdfium_rects_pdf_pt"]):
             area = boxes[i]
-            require(_contains(zone, area[:2]) and _contains(zone, area[2:])
-                    and _contains(area, a[:2]) and _contains(area, a[2:])
-                    and sum(_contains(area, point) for point in centers) == 1
+            overhang = max(overhang, _source_slot(area, zone, a, slots, ink, remap is not None))
+            require(_contains(area, a[:2]) and _contains(area, a[2:])
+                    and sum(_contains(area, _center(box)) for box in ink) == 1
                     and all(area[0] > r or area[1] > t or area[2] < l or area[3] < b
                             for l, b, r, t in boxes[:i]), "ambiguous link rectangle")
-        require([key for key, box in notes.items() if _contains(box, xyz, 4)] == [mark]
-                and destinations.setdefault(mark, (name, xyz)) == (name, xyz),
-                "wrong, ambiguous or inconsistent footnote target")
+        if remap is not None:
+            require(remap["landing_pdf_pt"] == xyz and remap["names"][name] == labels[i] == mark,
+                    "source name, marker, label or common landing point differs")
+        else:
+            require([key for key, box in notes.items() if _contains(box, xyz, 4)] == [mark]
+                    and destinations.setdefault(mark, (name, xyz)) == (name, xyz),
+                    "wrong, ambiguous or inconsistent footnote target")
         _hit(doc, page, number, _center(a), rect, xyz, action)
         result.append(dict(slot=uid, mark=mark, rect=rect, xyz=xyz,
                            anchor=a, target=notes[mark]))
         if source:
             result[-1].update(name=name, annotation=[ref.idnum, ref.generation],
                               ordinal=i+1, via="GoTo" if action else "Dest")
+        if remap is not None:
+            result[-1].update(source_edge_overhang_pt=overhang,
+                              source_raw_rect_pdf_pt=[float(v) for v in ref.get_object()["/Rect"]])
     return result
 
 
-def inspect(raw, number, size, rows, *, pdf=None, positions=None, pins=None):
+def inspect(raw, number, size, rows, *, pdf=None, positions=None, pins=None, remap=None):
     """Source map, unlinked trial positions, or physical readback of final linked PDFs."""
     import pypdfium2 as engine
     from pypdf import PdfReader
@@ -242,12 +297,31 @@ def inspect(raw, number, size, rows, *, pdf=None, positions=None, pins=None):
             require("/AA" not in p and not page.get_rotation() and
                     all(abs(a-b) < .001 for a, b in zip(page.get_bbox(), [0, 0, *size], strict=True)),
                     "invalid linked page")
+            require(remap is None or source, "only source remap")
             bitmap = use(page.render(scale=2, draw_annots=True, may_draw_forms=False))
             image = use(bitmap.to_pil().convert("RGB"))
             rgb = digest(image.tobytes())
-            anchors, notes, centers = _spots(page, rows, positions, size[1], use(image.convert("L")))
+            if remap is not None:
+                bare = use(page.render(scale=2, draw_annots=False, may_draw_forms=False))
+                require(digest(use(bare.to_pil().convert("RGB")).tobytes()) == rgb,
+                        "source annotation changes visible pixels")
+            proof = {}
+            verifier = None
+            if remap is not None:
+                from .table_link_ink import verify
+
+                def verifier(tx, markers):
+                    import pymupdf as mupdf
+
+                    try:
+                        proof.update(verify(raw, number, page, tx, markers))
+                    except (RuntimeError, mupdf.mupdf.FzErrorBase) as exc:
+                        raise ValueError("could not measure visible source marker paint") from exc
+
+            anchors, notes, ink, slots = _spots(page, rows, positions, size[1],
+                                                use(image.convert("L")), verifier)
             if source or pins is None:
-                links = _targets(pdf, p, doc, page, number, size, anchors, notes, centers, source)
+                links = _targets(pdf, p, doc, page, number, size, anchors, notes, ink, slots, source, remap)
             else:
                 require("/Annots" not in p and len(anchors) == len(pins), "unexpected trial link")
                 links = []
@@ -260,7 +334,13 @@ def inspect(raw, number, size, rows, *, pdf=None, positions=None, pins=None):
                     xyz = [round(v, 3) for v in _center(notes[mark])]
                     links.append(dict(slot=uid, mark=mark, rect=rect, xyz=xyz,
                                       anchor=a, target=notes[mark]))
-            return dict(rgb_sha256_144dpi=rgb, links=links)
+            result = dict(rgb_sha256_144dpi=rgb, links=links)
+            if remap is not None:
+                rebuilt = use(page.render(scale=2, draw_annots=True, may_draw_forms=False))
+                require(digest(use(rebuilt.to_pil().convert("RGB")).tobytes()) == rgb,
+                        "source paint changed during validation")
+                result.update(marker_paint=proof)
+            return result
     except (PyPdfError, engine.PdfiumError, AttributeError, IndexError, KeyError, TypeError,
             OverflowError, RecursionError) as err:
         raise ValueError("cannot verify linked footnotes") from err
