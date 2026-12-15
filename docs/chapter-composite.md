@@ -48,14 +48,16 @@ Không cung cấp PDF nền hoặc PDF khóa thay thế: lệnh tự dựng lạ
 nền. Cả hai tệp `original-layout-with-detached-keys.pdf` và
 `reflow-with-detached-keys.pdf` nối thêm đúng các trang khóa theo thứ tự nguồn.
 Không thêm ảnh lần hai từ bản dàn lại của riêng hình. Mục điều hướng nội bộ
-mang ID hình, trang PDF gốc và trang in; không sao chép liên kết từ nguồn.
+mang ID hình, trang PDF gốc và trang in; chỉ chấp nhận đích nội bộ do công cụ
+tạo, không sao chép liên kết từ nguồn hay chấp nhận hành động phụ.
 
 Kiểm tra `appendix-proof.json`: băm của `chapter-ledger.json`, hai tệp PDF,
 cặp nền và từng khóa; trang chú thích và dải trang khóa trong từng bố cục.
 Từng trang phải giữ nguyên hộp trang, văn bản trích xuất và điểm ảnh khi dựng
 lại tại 300 DPI. Lỗi ở một tệp làm dừng cả cặp và không ghi biên nhận. Giới
-hạn bảo thủ: PDF do công cụ dựng, không annotation hoặc trang xoay, tối đa
-96 trang mỗi bản và 64 MiB tổng dữ liệu đầu vào hoặc mỗi đầu ra.
+hạn bảo thủ: PDF do công cụ dựng, không chú thích tương tác hoặc trang xoay;
+mỗi trang tối đa 800 × 880 pt, mỗi bản tối đa 96 trang và tổng đầu vào hoặc
+mỗi đầu ra tối đa 64 MiB.
 
 `needs_combined_independent_review` **chỉ là bản thử**: mở cả hai tệp đã ghép
 cạnh nguồn để người kiểm nội dung và người kiểm hình độc lập xác minh bản
