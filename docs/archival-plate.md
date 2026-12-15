@@ -30,3 +30,5 @@ python -B -m booktranslate.archival_plate evidence source.pdf --expected "$SCOPE
 ```
 
 Chỉ ghi vào thư mục mới: `native.jpg` là byte gốc và `archival-receipt.json` là biên nhận vùng ảnh. Không tạo PDF dịch, không kiểm chữ trên trang dàn lại, không ghi điểm độ phủ chương và không cho phép phát hành. Giữ ảnh, bản chép, bản dịch và biên nhận riêng tư. Dừng nếu còn đồ họa hoặc văn bản không kiểm kê được.
+
+Vùng đã cắt hoặc có nhiều mảnh ảnh cần [đối chiếu vùng ảnh lưu trữ](archival-crop.md). Luồng đó ghi bằng chứng vùng, không xuất ảnh JPEG nguyên vẹn, không duyệt bản dịch hay xác nhận trang.
