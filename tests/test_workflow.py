@@ -289,6 +289,48 @@ class Workflow(unittest.TestCase):
         segment = obj(self.out / "book.json")["segments"][2]
         self.assertEqual((segment["text"], segment["vi"]), ("Paper.<sup>7</sup>", values["a3"]))
 
+    def test_cli_prose_year_and_terminal_note_retains_manual_review(self):
+        original = "A paper was published in 1842.<sup>7</sup>"
+        translated = "Vào năm 1842, bài này được in.<sup>7</sup>"
+        source = self.directory / "source.json"
+        data = obj(source)
+        data["chapters"][0]["segments"][2]["text"] = original
+        source.write_bytes(encode(data))
+        values = {u["uid"]: u["vi"] for u in obj(self.translations)["units"]}
+        values["a3"] = translated
+        self.translations.write_bytes(encode(load_project(self.path).packet(values)))
+        prior = source.read_bytes(), self.translations.read_bytes()
+        proof = self.temp / "proof"
+        self.assertEqual(self.cli("check", self.path, "--out", proof)["status"], "needs_review")
+        issues = [p for p in obj(proof / "qa.json")["findings"] if p["id"] == "a3"]
+        self.assertFalse(any(p["severity"] == "error" for p in issues))
+        self.assertIn("citation_boundary", [p["code"] for p in issues])
+        self.assertEqual((source.read_bytes(), self.translations.read_bytes()), prior)
+
+    def test_terminal_year_note_does_not_relax_unmatched_numbers_or_scripts(self):
+        rules = parse_rules((self.directory / "rules.json").read_bytes())
+        for en, vi in [
+            ("Printed in 1842.<sup>7</sup>", "Năm 1843, tập này được in.<sup>7</sup>"),
+            ("Printed in 1842.<sup>7</sup>", "Năm 1842, tập này được in.<sup>8</sup>"),
+            ("Printed in 1842.<sup>7</sup>", "Năm 1842, tập này được in.<sub>7</sub>"),
+            ("Printed in 1842.<sup>7</sup>", "Năm 1842, tập này được in.<sup>7</sup> Bản sao."),
+            ("Printed in 1842.<sup>7</sup>", "Năm 1842 có một bản. Tập này được in.<sup>7</sup>"),
+            ("Printed in 1842.<sup>7</sup>", "Tập này được in 1842.<sup>−7</sup>"),
+            ("Size 1.<sup>25</sup>", "Cỡ 1,<sup>26</sup>"),
+            ("Code A1842.<sup>7</sup>", "Mã A1842 được in.<sup>7</sup>"),
+        ]:
+            with self.subTest(en=en, vi=vi):
+                issues = _qa(dict(kind="paragraph", text=en), vi, rules)
+                self.assertTrue(any(x["severity"] == "error" for x in issues))
+                self.assertNotIn("citation_boundary", [x["code"] for x in issues])
+        for en, vi in [
+            ("Size 1.<sup>25</sup>", "Cỡ 1,<sup>25</sup>"),
+            ("In 1842.<sup>7</sup> cm", "Năm 1842,<sup>7</sup> cm"),
+        ]:
+            issues = _qa(dict(kind="paragraph", text=en), vi, rules)
+            self.assertFalse(any(x["severity"] == "error" for x in issues))
+            self.assertNotIn("citation_boundary", [x["code"] for x in issues])
+
     def test_cli_blocks_moved_exponent_even_after_manual_decision(self):
         self.check_script_gate("Length: 10<sup>3</sup> cm.", "Chiều dài: 10<sup></sup>3 cm.",
                                "Chiều dài: 10<sup>3</sup> cm.")

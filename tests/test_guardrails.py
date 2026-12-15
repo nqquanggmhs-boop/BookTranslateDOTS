@@ -139,6 +139,23 @@ class NumberTests(unittest.TestCase):
             with self.subTest(source=source, target=target):
                 self.assertEqual(check_text(source, target, self.rules), [])
 
+    def test_mid_ordinal_has_a_lexical_hyphen_only(self):
+        for word, year in [("mid-17th", 17), ("Mid-21st", 21), ("mid-22nd", 22),
+                           ("mid-23rd", 23), ("mid-111th", 111)]:
+            with self.subTest(word=word):
+                issues = pairs(check_text(f"By the {word} century", f"Giữa thế kỷ {year}", self.rules))
+                self.assertNotIn(("error", "numeric_mismatch"), issues)
+                self.assertIn(("warning", "numeric_ambiguous"), issues)
+        for source, target in [
+            ("mid-17th century", "Giữa thế kỷ 18"),
+            ("mid--17th", "17"), ("mid−17th", "17"), ("mid-11st", "11"),
+            ("mid-17 mg", "17 mg"), ("xmid-17th", "17"), ("−17 mV", "17 mV"),
+            ("−5 to −3 mV", "5 to −3 mV"),
+        ]:
+            with self.subTest(source=source):
+                self.assertIn(("error", "numeric_mismatch"),
+                              pairs(check_text(source, target, self.rules)))
+
     def test_value_count_operator_or_unit_mismatch(self):
         examples = [
             ("2 mg", "12 mg"), ("12 mg", "2 mg"), ("1.25 mg", "125 mg"),
