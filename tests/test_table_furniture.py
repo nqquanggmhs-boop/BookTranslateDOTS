@@ -120,7 +120,11 @@ def sheet(fault=None):
             if fault == "body-font":
                 c.setFont("ProofItalic", pt)
         c.drawString(x, -y, t)
-    put(5, 60, "Paper chart")
+    if fault == "title-overlap":
+        put(5, 60, "Paper")
+        put(28, 60, "chart")
+    else:
+        put(5, 60, "Paper chart")
     records = list(enumerate(chart()[0]["units"][1]["rows_en"]))
     if fault == "reading":
         records[3], records[4] = records[4], records[3]
@@ -243,6 +247,10 @@ class Furniture(unittest.TestCase):
         self.assertEqual((audit["fills"], audit["rules"]), (153, 61))
         self.assertEqual(audit["status"], "needs_visual_review")
         self.assertEqual(audit["renders"], form["plan"])
+        source_visible = form["visible_source_rgb_sha256"]
+        self.assertEqual(set(source_visible), {"144", "288"})
+        self.assertEqual(source_visible, audit["visible_source_rgb_sha256"])
+        self.assertTrue(form["checked"]["visible-source-fonts"])
         evidence = form["source_links"]["marker_paint"]
         self.assertEqual(len(evidence), 6)
         self.assertTrue(all(v["core_pixels"] >= 16 and v["dpi"] == 288 for v in evidence.values()))
@@ -317,6 +325,48 @@ class Furniture(unittest.TestCase):
                     self.assertIn("one-edge clearance", reason)
                 if issue == "reading":
                     self.assertIn("reading order", reason)
+
+    @unittest.skipUnless(find_spec("fontTools"), "optional synthetic embedded font fixture")
+    def test_reject_same_named_font_with_substituted_shape_under_valid_source_pins(self):
+        self.setup()
+        # Generate in a subprocess so ReportLab cannot alias the generated font
+        # to the real face through our test process's global font registration.
+        subprocess.run([sys.executable, "-B", "-c", """
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import patch
+import sys
+from fontTools.ttLib import TTFont
+from tests.test_table_furniture import plain, sheet
+
+root = Path(sys.argv[1])
+altered = root / 'neutral-source.ttf'
+with TTFont(plain.NORMAL) as font:
+    assert font.getBestCmap()[66] == 'B' and font.getBestCmap()[67] == 'C'
+    font['glyf']['B'] = deepcopy(font['glyf']['C'])
+    font.save(altered)
+with patch.object(plain, 'NORMAL', altered):
+    raw, _ = sheet()
+(root / 'source').write_bytes(raw)
+""", str(self.root)], check=True, capture_output=True)
+        source = (self.root/"source").read_bytes()
+        import pymupdf as mupdf
+        with mupdf.open(stream=source, filetype="pdf") as reader:
+            page = reader[2]
+            self.assertEqual(page.get_text().splitlines().count("B"), 16,
+                             "fixture must retain the purported original characters")
+            self.assertTrue(any(row[3].endswith("DejaVuSans") for row in page.get_fonts()))
+        sha = digest(source)
+        self.argv[self.argv.index("--source-sha256")+1] = sha
+        remap = self.root/"map"
+        value = decode(remap.read_bytes())
+        value["source_pdf_sha256"] = sha
+        remap.write_bytes(encode(value))
+        self.assertIn("pinned font replay", self.run_case("hold", expect=2))
+
+    def test_reject_source_runs_that_overlap_in_title_slot(self):
+        self.setup("title-overlap")
+        self.assertIn("overlapping source or proof runs", self.run_case("hold", expect=2))
 
     def test_fresh_pin_must_cover_running_matter_link_control_and_reviewer(self):
         self.setup()

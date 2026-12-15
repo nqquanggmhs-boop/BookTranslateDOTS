@@ -55,7 +55,11 @@ python -m booktranslate.table_furniture @sheet --review checked.json --expected 
 
 - Trang không xoay (mỗi cạnh tối đa 900 pt); bảng có thể xoay. Chấp nhận
   hai đối tượng chữ ngang cùng dòng, từ trái sang phải ở 41 pt trên cùng,
-  phông thường nhúng đúng tên, cỡ 7–16 pt. Phải khớp số trang in, không
+  phông thường nhúng, cỡ 7–16 pt. Tên phông trùng không đủ: dùng TTF đã
+  ghim để dựng lại từng nét chữ theo hướng, tọa độ, cỡ và màu đã đọc.
+  Bản dựng nguồn phải khớp nguyên ảnh nguồn tại hai độ phân giải, không
+  che vùng chữ trong phép kiểm này. Lỗi glyph, nét chữ chồng nhau hoặc
+  đặc tính phông không dựng lại chính xác đều dừng. Phải khớp số trang in, không
   tràn khi dàn lại. Vùng bảng từ 45 pt trở xuống.
 - Mỗi ô đơn có đúng một nền sáng đặc và đủ cạnh. Mỗi đoạn kẻ chung thẳng,
   rộng 0,2–1 pt, nối nút lưới đã đo, không trùng cạnh. Trong PDF nguồn,
@@ -70,6 +74,8 @@ python -m booktranslate.table_furniture @sheet --review checked.json --expected 
   cho nội dung khác ở lề. Bản dàn lại tính cả nửa bề rộng nét ở mép.
 - `python -B -m unittest tests.test_table_furniture -v` dùng **bảng giấy
   giả lập**, ReportLab, pypdf, PDFium, Pillow, DejaVu Sans, MuPDF và Poppler.
+  FontTools chỉ để tạo phông thử có glyph khác hình nhưng trùng tên; không
+  phải thư viện của lệnh dựng.
   Cần PyMuPDF và PDFium 5.13 trở lên khi đối chiếu lại đích dùng chung.
   Kiểm bằng Poppler độc lập với PDFium. Không coi test tùy chọn bị bỏ qua
   ở CI không có thư viện PDF là bằng chứng dựng sách thật.

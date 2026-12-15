@@ -107,7 +107,8 @@ def _measure(raw, index, size, rows, folio, faces, *, text_key="text"):
     vertices, edges, cells = _grid(rows)
     frame = dict(band=[], fills=[], rules=[])
     w, h = size
-    seen, ink, characters = [], [], []
+    seen, ink, characters, replay = [], [], [], []
+    per_slot = {}
     expected = [(item["id"], char, faces["italic" if style == "i" else "normal"])
                 for item in rows if not item.get("blank")
                 for style, text in table_inline.runs(item[text_key])
@@ -158,14 +159,21 @@ def _measure(raw, index, size, rows, folio, faces, *, text_key="text"):
                 seen.append(row["id"])
             face = obj.get_font().get_base_name()
             label = plain(obj.extract().rstrip(" \r\n"), "visible table run", 4096)
+            require(face in faces.values() and label.isprintable(), "unsupported exact source run")
             characters.extend((row["id"], c, face) for c in label if not c.isspace())
-            ink.append([x, t, r, b])
+            occupied = per_slot.setdefault(row["id"], [])
+            require(all(r <= l or x >= u or b <= y or t >= d for l, y, u, d in occupied),
+                    "overlapping source or proof runs")
+            box = [x, t, r, b]
+            occupied.append(box)
+            ink.append(box)
+            replay.append((matrix, face, obj.get_font_size(), _rgb(obj), label))
     require(sorted(item["role"] for item in frame["band"]) == ["folio", "header"]
             and abs(frame["band"][0]["baseline"] - frame["band"][1]["baseline"]) < .1
             and not edges and not cells and seen == [r["id"] for r in rows if not r.get("blank")],
             "incomplete sheet, folio, or reading order")
     require(characters == expected, "missing, repeated, reordered or substituted glyph or font")
-    return frame, ink
+    return frame, ink, replay
 
 
 def _page_rgb(raw, index, scale):
@@ -214,14 +222,7 @@ def _pixels(source, page, data, control, ink, original):
     return receipts
 
 
-def _draw(frame, size, rows, names, title, pin, links):
-    from reportlab.pdfgen.canvas import Canvas
-
-    buf = BytesIO()
-    canvas = Canvas(buf, pagesize=size, invariant=1, pageCompression=1)
-    canvas.setTitle(title)
-    canvas.setSubject(pin)
-    canvas.setViewerPreference("DisplayDocTitle", "true")
+def _paint_frame(canvas, frame, rows, size, names):
     expected = []
     h = size[1]
     for item in frame["band"]:
@@ -241,6 +242,47 @@ def _draw(frame, size, rows, names, title, pin, links):
         canvas.setLineWidth(rule["pt"])
         canvas.setStrokeColorRGB(*(c/255 for c in rule["rgb"]))
         canvas.line(x, h-y, r, h-b)
+    return expected
+
+
+def _source_replay(raw, table, rows, frame, replay, names):
+    """Check all actual source glyphs with pinned fonts, before any masked comparison."""
+    from reportlab.pdfbase.pdfmetrics import getFont
+    from reportlab.pdfgen.canvas import Canvas
+
+    faces = {getFont(name).face.name.decode("ascii"): name for name in names.values()}
+    buffer = BytesIO()
+    canvas = Canvas(buffer, pagesize=table["size"], invariant=1, pageCompression=1)
+    _paint_frame(canvas, frame, rows, table["size"], names)
+    for matrix, face, points, rgb, text in replay:
+        canvas.saveState()
+        canvas.transform(*matrix)
+        canvas.setFont(faces[face], points)
+        canvas.setFillColorRGB(*(v/255 for v in rgb))
+        canvas.drawString(0, 0, text)
+        canvas.restoreState()
+    canvas.save()
+    canonical = buffer.getvalue()
+    receipts = {}
+    for scale in (2, 4):
+        with _page_rgb(raw, table["page"]-1, scale) as source, _page_rgb(canonical, 0, scale) as check:
+            visible = source.tobytes()
+            require(source.size == check.size and visible == check.tobytes(),
+                    "source visible glyphs or paint differ from pinned font replay")
+            receipts[str(scale*72)] = digest(visible)
+    return receipts
+
+
+def _draw(frame, size, rows, names, title, pin, links):
+    from reportlab.pdfgen.canvas import Canvas
+
+    buf = BytesIO()
+    canvas = Canvas(buf, pagesize=size, invariant=1, pageCompression=1)
+    canvas.setTitle(title)
+    canvas.setSubject(pin)
+    canvas.setViewerPreference("DisplayDocTitle", "true")
+    h = size[1]
+    expected = _paint_frame(canvas, frame, rows, size, names)
     positions = {}
     canvas.setFillColorRGB(0, 0, 0)
     for item in rows:
@@ -291,7 +333,7 @@ def _pair(table, rows, source, names, frame, ink, form, pin, approved=None):
                 and not pdf.pages[0].rotation and pdf.pages[0].user_unit == 1
                 and list(pdf.pages[0].mediabox) == [0, 0, *size]
                 and pdf.pages[0].cropbox == pdf.pages[0].mediabox, "incorrect sheet metadata")
-        actual, changed = _measure(data, 0, size, target, table["book_page"], faces,
+        actual, changed, _ = _measure(data, 0, size, target, table["book_page"], faces,
                                    text_key="translation")
         require(encode(actual) == encode(frame), "changed running matter, cell fills, or rules")
         checked = table_links.inspect(data, 1, size, rows, positions=positions,
@@ -328,14 +370,16 @@ def prove(args):
     require(digest(source) == args.source_sha256, "source changed")
     names = _font_names(fonts)
     faces = {role: getFont(name).face.name.decode("ascii") for role, name in names.items()}
-    frame, ink = _measure(source, table["page"]-1, table["size"], rows, table["book_page"], faces)
+    frame, ink, replay = _measure(source, table["page"]-1, table["size"], rows, table["book_page"], faces)
+    visible = _source_replay(source, table, rows, frame, replay, names)
     _, plan = _pair(table, rows, source, names, frame, ink, form, "0"*64)
     checks = ["running-header", "folio", "full-source", "fills-and-rules", "reading-order",
-              "original-placement", "reflow-placement", "measured-link-targets"]
+              "original-placement", "reflow-placement", "measured-link-targets", "visible-source-fonts"]
     checks.extend(f"link:{item['ordinal']}" for item in form["source_links"]["links"])
     if "source_remap" in form:
         checks.append("shared-link-remap")
-    form.update(purpose="measured_running_sheet", frame=frame, plan=plan)
+    form.update(purpose="measured_running_sheet", frame=frame, plan=plan,
+                visible_source_rgb_sha256=visible)
     form["checked"].update(dict.fromkeys(checks, False))
     if args.review is None and args.expected is None:
         return {"sheet-review.json": encode(form)}
@@ -352,6 +396,7 @@ def prove(args):
     audit = dict(schema=1, status="needs_visual_review", purpose=form["purpose"], review_sha256=args.expected,
                  source_pdf_sha256=args.source_sha256, page=table["page"], book_page=table["book_page"],
                  fills=len(frame["fills"]), rules=len(frame["rules"]), renders=verified,
+                 visible_source_rgb_sha256=visible,
                  pdf_sha256={name: digest(value) for name, value in files.items()})
     files["sheet-audit.json"] = encode(audit)
     return files
