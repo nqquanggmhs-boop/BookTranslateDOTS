@@ -30,14 +30,18 @@ khác nhau có cùng byte. Nếu băm thay đổi, kiểm một bộ bằng ch�
 Sau khi kiểm nguồn, có thể thêm `--allow-outside-links` vào lệnh trên. Công cụ
 chỉ nhận tối đa 512 chú thích dạng `/Link` hình chữ nhật đơn giản. Cả pypdf
 và PDFium phải xác nhận cùng số lượng, loại và vị trí. Viền tối đa 1 pt,
-khoảng cách đến hình phải **lớn hơn 2 pt**. Nếu có hình dạng khác, khung
+khoảng cách đến hình phải **lớn hơn 2 pt**. Chỉ nhận liên kết có đích nội bộ
+đơn giản (`/Dest` hoặc `/GoTo`) hoặc URI HTTP(S) duy nhất. Không nhận action
+bổ sung, action nối chuỗi, dạng đích không rõ, hay viền ngoài kiểu nét liền.
+Nếu có hình dạng khác, khung
 đảo chiều, phạm vi hiển thị chưa rõ, `/AP`, `/QuadPoints`, hoặc bất kỳ
 liên kết nào quá gần, dừng để kiểm thủ công. Không sửa PDF hay xóa liên kết
 để chạy lại.
 
 PDFium dựng từ nguyên bộ byte nguồn với lớp chú thích bật. Trong biên nhận,
-`outside_links` ghi SHA-256 PDF, trang vật lý, từng `rects_pdf_pt` tính từ
-góc dưới trái và `boxes_pt` từ góc trên trái theo thứ tự nguồn. So khớp
+`outside_links` ghi SHA-256 PDF, trang vật lý, từng `rects_pdf_pt` và
+`pdfium_rects_pdf_pt` tính từ góc dưới trái. `boxes_pt` lấy bao ngoài của cả
+hai đầu đọc sau khi đổi về gốc trên trái, tránh sai số làm tròn sát vùng. So khớp
 `outside_links_sha256` khi kiểm; không mở hoặc ghi đích liên kết.
 
 Chỉ dùng kết quả cho **vùng hình**. [Khóa Tier 2](tier2-key.md) sẽ dựng lại

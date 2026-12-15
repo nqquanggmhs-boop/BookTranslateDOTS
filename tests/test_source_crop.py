@@ -3,12 +3,24 @@ from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import subprocess
 import sys
 import unittest
 
 from booktranslate.source_crop import capture, require_clear_of_links
 from booktranslate.storage import decode, digest, encode, fingerprint
+
+
+def modify_last_link(data, edit):
+    from pypdf import PdfWriter
+
+    writer = PdfWriter(clone_from=BytesIO(data))
+    page = writer.pages[1]
+    edit(page["/Annots"][-1].get_object(), page.indirect_reference)
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
 
 
 class Clearance(unittest.TestCase):
@@ -86,6 +98,7 @@ class SourceCrop(unittest.TestCase):
                                allow_outside_links=True)
         info = receipt["outside_links"]
         self.assertEqual(info["rects_pdf_pt"], [list(rect) for rect in links])
+        self.assertEqual(info["pdfium_rects_pdf_pt"], info["rects_pdf_pt"])
         self.assertEqual(info["boxes_pt"][0], [10,551,44,562])
         self.assertEqual(receipt["outside_links_sha256"], fingerprint(info))
         self.assertEqual((info["pdf_page"], info["source_pdf_sha256"]), (2, digest(raw)))
@@ -107,6 +120,15 @@ class SourceCrop(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "link"):
                 capture(raw, digest(raw), 2, [10,10,250,130], 360, allow_outside_links=True)
 
+    def test_clearance_uses_envelope_of_both_reader_geometries(self):
+        from pypdf.generic import FloatObject
+        raw = self.paper(links=[(252,500,260,520)])
+        def round_to_guard(a, _):
+            a["/Rect"][0] = FloatObject(252.000001)
+        pdf = modify_last_link(raw, round_to_guard)
+        with self.assertRaisesRegex(ValueError, "link touches"):
+            capture(pdf, digest(pdf), 2, [10,10,250,130], 360, allow_outside_links=True)
+
     def test_nonlink_or_ambiguous_annotation_holds(self):
         from pypdf import PdfWriter
         from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
@@ -123,8 +145,71 @@ class SourceCrop(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "link"):
                 capture(data, digest(data), 2, [10,10,250,130], 360, allow_outside_links=True)
 
+    def test_accepts_neutral_http_and_both_local_destination_forms(self):
+        from pypdf.generic import ArrayObject, DictionaryObject, NameObject
+        raw = self.paper(links=[(20,25,30,30)])
+        for which in ("/Dest", "/GoTo"):
+            def update(a, page_id):
+                dest = ArrayObject([page_id, NameObject("/Fit")])
+                if which == "/Dest":
+                    del a["/A"]
+                    a[NameObject("/Dest")] = dest
+                else:
+                    a[NameObject("/A")] = DictionaryObject(
+                        {NameObject("/S"): NameObject("/GoTo"), NameObject("/D"): dest})
+            with self.subTest(which=which):
+                pdf = modify_last_link(raw, update)
+                _, receipt = capture(pdf, digest(pdf), 2, [10,10,250,130], 360,
+                                     allow_outside_links=True)
+                self.assertEqual(receipt["outside_links"]["boxes_pt"], [[20,550,30,555]])
+
+    def test_action_or_malformed_border_on_sixth_link_cannot_be_ignored(self):
+        # Metadata only; no target is visited, scripts/payloads are never run.
+        from pypdf.generic import (ArrayObject, DictionaryObject, NameObject, NullObject,
+                                   NumberObject, TextStringObject)
+
+        def obj(**kwargs):
+            return DictionaryObject({NameObject("/"+k): v for k, v in kwargs.items()})
+        name = NameObject
+        cases = [
+            {"AA": obj()}, {"PA": obj()}, {"Next": obj()}, {"H": name("/P")},
+            {"A": obj(S=name("/JavaScript"))}, {"A": obj(S=name("/Launch"))},
+            {"A": obj(S=name("/URI"), URI=TextStringObject("https://example.invalid/"), Next=obj())},
+            {"A": NullObject()}, {"A": None}, {"Dest": TextStringObject("named")},
+            {"A": None, "Dest": ArrayObject()}, {"A": None, "Dest": TextStringObject("  ")},
+            {"A": obj(S=name("/GoTo"), D=ArrayObject())},
+            {"A": obj(S=name("/URI"), URI=TextStringObject("file:///neutral.txt"))},
+            {"A": obj(S=name("/URI"), URI=TextStringObject("https://account@example.invalid/"))},
+            {"BS": obj(W=NumberObject(1), S=name("/Other"), D=TextStringObject("not an array"))},
+            {"BS": obj(W=NumberObject(1), S=name("/S"))},
+        ]
+        raw = self.paper(links=[(10+i*42, 18, 44+i*42, 29) for i in range(6)])
+        for updates in cases:
+            def edit(a, _):
+                for label, value in updates.items():
+                    if value is None:
+                        del a["/"+label]
+                    else:
+                        a[name("/"+label)] = value
+            pdf = modify_last_link(raw, edit)
+            with self.subTest(updates=updates), self.assertRaisesRegex(ValueError, "link"):
+                capture(pdf, digest(pdf), 2, [10,10,250,130], 360, allow_outside_links=True)
+
+    def test_negative_local_zoom_and_page_actions_hold(self):
+        from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject
+        raw = self.paper(links=[(20,25,30,30)])
+        def negative_zoom(a, page):
+            del a["/A"]
+            a[NameObject("/Dest")] = ArrayObject(
+                [page, NameObject("/XYZ"), NumberObject(0), NumberObject(0), NumberObject(-1)])
+        def page_action(_, page):
+            page.get_object()[NameObject("/AA")] = DictionaryObject()
+        for edit in (negative_zoom, page_action):
+            pdf = modify_last_link(raw, edit)
+            with self.subTest(edit=edit), self.assertRaisesRegex(ValueError, "link"):
+                capture(pdf, digest(pdf), 2, [10,10,250,130], 360, allow_outside_links=True)
+
     def test_disputed_count_or_rect_fails_closed(self):
-        from unittest.mock import patch
         from pypdfium2 import raw as pdf
         raw = self.paper(links=[(10,25,35,35)])
         for func in ("FPDFPage_GetAnnotCount", "FPDFAnnot_GetRect"):
@@ -181,6 +266,23 @@ class CommandLine(unittest.TestCase):
                     self.assertEqual(attempt.returncode,0,attempt.stderr)
                     receipt = decode((out/"crop-receipt.json").read_bytes())
                     self.assertEqual(len(receipt["outside_links"]["boxes_pt"]), 2)
+
+    @unittest.skipUnless(all(find_spec(m) for m in ("pypdf","pypdfium2","reportlab","PIL")),
+                         "optional PDF stack")
+    def test_cli_publishes_nothing_for_ambiguous_sixth_link(self):
+        from pypdf.generic import DictionaryObject, NameObject
+        raw = SourceCrop().paper(links=[(10+i*42, 18, 44+i*42, 29) for i in range(6)])
+        def modify(a, _):
+            a[NameObject("/A")][NameObject("/Next")] = DictionaryObject()
+        data = modify_last_link(raw, modify)
+        with TemporaryDirectory() as tmp:
+            source, out = Path(tmp).resolve()/"source.pdf", Path(tmp).resolve()/"out"
+            source.write_bytes(data)
+            proc = self.run_case(source, out, digest(data), "--allow-outside-links")
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertIn(b"link action", proc.stderr)
+            self.assertFalse(out.exists())
+            self.assertEqual(source.read_bytes(), data)
 
     @unittest.skipUnless(all(find_spec(m) for m in ("pypdf","pypdfium2","reportlab","PIL")),
                          "optional PDF stack")
