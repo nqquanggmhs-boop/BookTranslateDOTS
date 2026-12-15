@@ -18,7 +18,7 @@ _SCALAR = rf"(?:[+−–—-]\s*)?{_NUMBER.pattern}"
 _LINK = rf"(?:{_JOIN.pattern}|(?<=\s)\d+\s*[/⁄∕]|[×x*]\s*10\s*\^)"
 _VALUE = rf"{_SCALAR}(?:\s*{_LINK}\s*{_SCALAR})?(?:\s*{_UNIT_NAME})?(?:\s*[%‰‱])?"
 _INDEX = re.compile(r"(?:[^\W\d_]\s*)?[\^_]\s*(?:[+−±∓-]\s*)?\d+")
-_RATE = rf"(?:\s*(?:/|per\b|trên\b)\s*{_UNIT_NAME})+"
+_RATE = rf"(?:\s*(?:[/⁄∕]|per\b|trên\b)\s*{_UNIT_NAME})+"
 _QUANTITY = re.compile(
     rf"(?P<limit>{_LIMIT}\s*)?"
     rf"{_VALUE}(?P<rate>{_RATE})?"

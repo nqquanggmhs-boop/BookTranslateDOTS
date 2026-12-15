@@ -710,6 +710,81 @@ class Workflow(unittest.TestCase):
                         else:
                             self.assertFalse(assess(self.path).blocked)
 
+    def test_unicode_rate_boundaries_keep_exact_raw_occurrences(self):
+        for slash in ("⁄", "∕"):
+            for whole, cut in [
+                (f"6 cm{slash}s", "6 cm"),
+                (f"6 cm {slash} s", f"6 cm {slash}"),
+                (f"6 <i>cm</i>{slash}s", "6 <i>cm</i>"),
+                (f"6 cm{slash}s{slash}h", f"6 cm{slash}s"),
+                (f"6 cm{slash}{normalize('NFD', 'giây')}", "6 cm"),
+            ]:
+                with self.subTest(whole=whole, cut=cut):
+                    text = f"Vận tốc: {whole}."
+                    self.assertFalse(_whole_quote(text, cut))
+                    self.assertTrue(_whole_quote(text, whole))
+            whole = f"6 cm{slash}s"
+            self.assertTrue(_whole_quote(f"Tốc độ: {whole}; độ dài: 6 cm.", "6 cm"))
+            self.assertFalse(_whole_quote(f"Vận tốc: {whole}.", "6 cm/s"))
+
+    def test_unicode_rates_are_indivisible_in_study_cli(self):
+        source_path = self.directory / "source.json"
+        source = obj(source_path)
+        row = next(s for c in source["chapters"] for s in c["segments"] if s["id"] == "a2")
+        values = {r["uid"]: r["vi"] for r in obj(self.translations)["units"]}
+        question, flash, cloze = obj(self.drafts)["items"]
+        variants = (
+            ("6 cm⁄s", "6 cm", "6 cm/s"),
+            ("6 cm∕s", "6 cm", "6 cm/s"),
+            ("6 <em>cm</em> ⁄ s", "6 <em>cm</em>", "6 <em>cm</em>/s"),
+            (f"6 cm∕{normalize('NFD', 'giây')}∕h",
+             f"6 cm∕{normalize('NFD', 'giây')}", "6 cm/s/h"),
+        )
+        for i, (whole, cut, equivalent_en) in enumerate(variants):
+            row["text"] = f"Speed: {equivalent_en}."
+            sentence = values["a2"] = f"Vận tốc: {whole}."
+            source_path.write_bytes(encode(source))
+            self.translations.write_bytes(encode(load_project(self.path).packet(values)))
+            expected_text = obj(self.translations)["units"]
+            expected_source = next(u["source_sha256"] for u in expected_text if u["uid"] == "a2")
+            original_bytes = [p.read_bytes() for p in (source_path, self.translations)]
+            for part in (cut, whole):
+                question["options"][question["answer"] - 1]["text"] = part
+                for item in [{**question, "evidence": sentence},
+                             {**flash, "evidence": part},
+                             {**cloze, "evidence": sentence, "hide": part}]:
+                    kind = item["type"]
+                    with self.subTest(whole=whole, part=part, kind=kind):
+                        self.drafts.write_bytes(encode({"schema": 1, "items": [item]}))
+                        result_label = "partial" if part == cut else "complete"
+                        out = self.temp / f"release-{i}-{kind}-{result_label}"
+                        if part == cut:
+                            self.assertRegex(self.cli("check", self.path, "--out", out, code=2),
+                                             "quote|cloze span")
+                            self.assertRegex(
+                                self.cli("release", self.path, "--review", self.approval,
+                                         "--out", out, code=2), "quote|cloze span")
+                            self.assertFalse(out.exists())
+                            continue
+                        self.cli("check", self.path, "--out", self.temp / f"proof-{i}-{kind}")
+                        self.approval.write_bytes(encode(self.decide()))
+                        result = self.cli("release", self.path, "--review", self.approval, "--out", out)
+                        self.cli("verify", out, "--expected", result["receipt_sha256"])
+                        exported = obj(out / "study" / f"{kind}.json")["items"][0]
+                        self.assertEqual(exported["evidence"], item["evidence"])
+                        self.assertEqual(exported["source"]["source_sha256"], expected_source)
+                        self.assertEqual(exported["source"]["translation_sha256"],
+                                         digest(sentence.encode()))
+                        if kind == "mcq":
+                            self.assertEqual(exported["options"][item["answer"] - 1]["text"], whole)
+                        elif kind == "cloze":
+                            self.assertEqual(exported["hide"], whole)
+                            self.assertIn("{{c1::" + whole + "}}", exported["text"])
+                        else:
+                            self.assertEqual(exported["back"], whole)
+            self.assertEqual([p.read_bytes() for p in (source_path, self.translations)],
+                             original_bytes)
+
     def test_cli_blocks_dropped_or_inverted_limit_even_with_a_decision(self):
         path = self.directory / "source.json"
         source = obj(path)
