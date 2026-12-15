@@ -150,10 +150,12 @@ def load_project(path: Path) -> Source:
     if "origin" in project:
         origin = project["origin"]
         fields(origin, "format input_sha256")
-        require(origin["format"] in ("pdf", "luka", "gmhs") and
+        require(origin["format"] in ("pdf", "luka", "gmhs", "gmhs-visual") and
                 isinstance(origin["input_sha256"], str) and
                 re.fullmatch("[0-9a-f]{64}", origin["input_sha256"]), "invalid origin")
     used = {path.name.casefold()}
+    if project.get("origin", {}).get("format") == "gmhs-visual":
+        used.add("gmhs-visual.json")
     for key in ("source", "rules", "translations", "study"):
         if key in project:
             name = filename(project[key])
@@ -163,6 +165,13 @@ def load_project(path: Path) -> Source:
     require(project["translations"].casefold() != "segments.json", "reserved packet name")
     source_path = path.parent / project["source"]
     raw = read(source_path)
+    if project.get("origin", {}).get("format") == "gmhs-visual":
+        sidecar = read(path.parent / "gmhs-visual.json")
+        require(digest(sidecar) == origin["input_sha256"], "changed GMHS visual metadata")
+        metadata = decode(sidecar)
+        require(isinstance(metadata, dict) and metadata.get("source_sha256") == digest(raw),
+                "GMHS visual metadata does not match source")
+        version(metadata)
     records, assets = load_source(source_path)
     require(read(source_path) == raw, "source changed while loading")
     raw_index = decode(raw)
