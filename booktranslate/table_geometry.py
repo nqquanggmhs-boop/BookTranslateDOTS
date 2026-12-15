@@ -1,0 +1,200 @@
+"""Preflight a measured GMHS text table. Never modify a source or authorize rendering."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import re
+import sys
+
+from .guardrails import parse_rules
+from .import_gmhs import _inside, _printed, _records
+from .intake import _number
+from .pipeline import _qa
+from .storage import (decode, digest, encode, fields, identifier, plain,
+                      publish, read, require, version, write_files)
+from .visual import _visual_units
+
+
+def _edges(values, count, extent):
+    require(isinstance(values, list) and len(values) == count + 1 and
+            all(type(n) in (int, float) for n in values) and values[0] == 0
+            and abs(values[-1] - extent) < 1e-6 and
+            all(b - a >= 1 for a, b in zip(values, values[1:])),
+            "need measured increasing edges from zero to the upright body extent")
+    return [*values[:-1], extent]
+
+
+def _project(body, rotation, box):
+    """Local upright grid → original top-left PDF points, positive CCW."""
+    a, b, c, d = body
+    x, y, u, v = box
+    if rotation == 90:
+        return [a + y, d - u, a + v, d - x]
+    if rotation == 270:
+        return [c - v, b + x, c - y, b + u]
+    return [a + x, b + y, a + u, b + v]
+
+
+def _spans(entries, height, width, axis):
+    require(isinstance(entries, list) and len(entries) <= height * width, "bad spans")
+    spans = {}
+    for entry in entries:
+        require(isinstance(entry, list) and len(entry) == 3
+                and all(type(i) is int for i in entry), "expected zero-based span triples")
+        r, c, length = entry
+        require(0 <= r < height and 0 <= c < width and (r, c) not in spans
+                and 2 <= length <= (height - r if axis == "row" else width - c),
+                "duplicate or out-of-range span")
+        spans[r, c] = length
+    return spans
+
+
+def _content(uid, text, vi, rules):
+    plain(text, "source table text")
+    plain(vi, "translated table text")
+    checks = _qa(dict(kind="table_cell", text=text), vi, rules)
+    require(not any(x["severity"] == "error" or x["code"] == "number_order" for x in checks),
+            f"{uid}: check translation, tags, numbers and glossary")
+    (units, rest), (target, other) = _visual_units(text), _visual_units(vi)
+    marks = re.compile(r"[/±∓₊₋×÷]|(?<!\w)[+-](?!\w)")
+    require(units == target and marks.findall(rest) == marks.findall(other),
+            f"{uid}: changed symbols or units")
+    return dict(id=uid, text=text, translation=vi, warnings=[x["code"] for x in checks])
+
+
+def _cells(grid, region, unit, rules):
+    en, vi = region["rows_en"], unit["rows_vi"]
+    require(en == unit["rows_en"] and isinstance(en, list) and en
+            and isinstance(en[0], list) and isinstance(vi, list) and len(vi) == len(en),
+            "incomplete or mismatched table")
+    height, width = len(en), len(en[0])
+    require(0 < height * width <= 1024 and all(
+        isinstance(row, list) and len(row) == width for row in en + vi), "bad table shape")
+    body, rotation = region["body_bbox"], grid["rotated"]
+    dx, dy = body[2] - body[0], body[3] - body[1]
+    xs = _edges(grid["x_edges"], width, dy if rotation else dx)
+    ys = _edges(grid["y_edges"], height, dx if rotation else dy)
+    down = _spans(region.get("cell_rowspans", []), height, width, "row")
+    across = _spans(region.get("cell_colspans", []), height, width, "col")
+    owners = [[None] * width for _ in range(height)]
+    anchors = []
+    for r in range(height):
+        for c in range(width):
+            if owners[r][c] is not None:
+                require(en[r][c] == vi[r][c] == "" and (r, c) not in down
+                        and (r, c) not in across, "covered slot has content or a new anchor")
+                continue
+            uid = identifier(f"{unit['uid']}-r{r + 1}c{c + 1}")
+            item = _content(uid, en[r][c], vi[r][c], rules)
+            h, w = down.get((r, c), 1), across.get((r, c), 1)
+            for i in range(r, r + h):
+                for j in range(c, c + w):
+                    require(owners[i][j] is None, "overlapping merged cells")
+                    owners[i][j] = uid
+            box = [xs[c], ys[r], xs[c+w], ys[r+h]]
+            item.update(row=r+1, col=c+1, rowspan=h, colspan=w,
+                        upright_bbox=box, bbox=_project(body, rotation, box))
+            anchors.append(item)
+    return dict(cells=anchors, slots=owners)
+
+
+def _one(rows, key, value):
+    hits = [r for r in _records(rows) if r.get(key) == value]
+    require(len(hits) == 1, "missing or ambiguous table locator")
+    return hits[0]
+
+
+def inspect_table(batch_raw: bytes, layout_raw: bytes, grid_raw: bytes, rules_raw: bytes) -> dict:
+    """Check one explicitly selected table, not the other regions or the whole book."""
+    batch, layout, grid = map(decode, (batch_raw, layout_raw, grid_raw))
+    fields(grid, "schema page table rotated batch_sha256 layout_sha256 x_edges y_edges")
+    version(grid)
+    require(grid["batch_sha256"] == digest(batch_raw)
+            and grid["layout_sha256"] == digest(layout_raw), "stale measurement")
+    require(isinstance(batch, dict) and isinstance(layout, dict), "invalid GMHS input")
+    slug = plain(batch.get("chapter_slug"), "chapter slug", 200)
+    require(slug == layout.get("chapter_slug") and
+            encode(batch.get("chapter_number")) == encode(layout.get("chapter_number")),
+            "different chapter")
+    p, rid = _number(grid["page"]), identifier(grid["table"])
+    if "chapter_number" in batch:
+        _number(batch["chapter_number"])
+    if "total_pdf_pages" in layout:
+        require(p <= _number(layout["total_pdf_pages"]), "page exceeds PDF")
+    pages = batch.get("pages_1based")
+    require(isinstance(pages, list) and all(_number(n) for n in pages)
+            and pages == sorted(set(pages)) and p in pages, "invalid batch pages")
+    page = _one(layout.get("pages"), "page_num_1based", p)
+    require(_number(page["page_num_1based"]) == p and type(page.get("page_index", p-1)) is int
+            and page.get("page_index", p-1) == p-1, "wrong PDF page index")
+    folios = batch.get("book_pages")
+    require(isinstance(folios, list) and len(folios) == len(pages) and
+            all(_printed(n) for n in folios) and _printed(page.get("book_page"))
+            and folios[pages.index(p)] == page.get("book_page"), "printed page mismatch")
+    size = [page.get("width"), page.get("height")]
+    require(all(type(n) in (float, int) and 72 <= n <= 2880 for n in size), "bad page size")
+    reg = _one(page.get("regions"), "id", rid)
+    fields(reg, "id kind table_num bbox body_bbox rows_en",
+           "rotated cell_rowspans cell_colspans is_continuation title_en footnote_en fill")
+    rotation = grid["rotated"]
+    if reg["table_num"] is not None:
+        plain(reg["table_num"], "table number", 64)
+    require(reg["kind"] == "table" and type(rotation) is int and rotation in (0, 90, 270)
+            and encode(reg.get("rotated", 0)) == encode(rotation), "unsupported table rotation")
+    require(reg.get("is_continuation", False) is False, "continuation requires cross-page review")
+    _inside(reg["bbox"], [0, 0, *size])
+    _inside(reg["body_bbox"], reg["bbox"])
+    units = _records(batch.get("units"))
+    count = batch.get("units_count", len(units))
+    ids = {identifier(u.get("uid")) for u in units}
+    require(type(count) is int and count == len(units) == len(ids), "bad unit inventory")
+    unit = _one(units, "uid", identifier(rid + "_rows"))
+    fields(unit, "uid page kind table_num rows_en rows_vi",
+           "rotated cell_rowspans cell_colspans is_continuation")
+    require(unit["kind"] == "table_rows" and _number(unit["page"]) == p
+            and encode(unit["table_num"]) == encode(reg["table_num"]), "wrong table rows")
+    for key, default in (("rotated", 0), ("cell_rowspans", []),
+                         ("cell_colspans", []), ("is_continuation", False)):
+        require(key not in unit or encode(unit[key]) == encode(reg.get(key, default)),
+                f"batch disagrees with layout: {key}")
+    rules = parse_rules(rules_raw)
+    parts = {}
+    for suffix, kind in (("title", "table_title"), ("foot", "table_footnote")):
+        uid = identifier(rid + "_" + suffix)
+        source = reg.get("title_en" if suffix == "title" else "footnote_en", "")
+        if source == "":
+            require(not any(u["uid"] == uid for u in units), "unexpected table part")
+            continue
+        part = _one(units, "uid", uid)
+        fields(part, "uid page kind en vi", "table_num")
+        require(part["kind"] == kind and _number(part["page"]) == p and part["en"] == source
+                and encode(part.get("table_num", reg["table_num"])) == encode(reg["table_num"]),
+                "changed title or footnote")
+        parts[suffix] = _content(uid, source, part["vi"], rules)
+    geometry = _cells(grid, reg, unit, rules)
+    require(ids.isdisjoint(c["id"] for c in geometry["cells"]), "conflicting generated cell ID")
+    return dict(**grid, grid_sha256=digest(grid_raw), rules_sha256=digest(rules_raw),
+                chapter_slug=slug, book_page=page.get("book_page"), size=size,
+                table_num=reg["table_num"], bbox=reg["bbox"], body_bbox=reg["body_bbox"],
+                parts=parts, **geometry, status="needs_geometry_review")
+
+
+def main(argv=None) -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("batch", type=Path)
+    for option in ("layout", "grid", "rules", "out"):
+        cli.add_argument("--" + option, type=Path, required=True)
+    args = cli.parse_args(argv)
+    try:
+        data = inspect_table(*(read(p) for p in (args.batch, args.layout, args.grid, args.rules)))
+        with publish(args.out) as stage:
+            write_files(stage, {"table-geometry.json": encode(data)})
+    except (OSError, ValueError, OverflowError, RecursionError) as exc:
+        print(f"table_geometry: {exc}", file=sys.stderr)
+        return 2
+    print("Measured table only. Verify notes, cells and placement before rendering.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
