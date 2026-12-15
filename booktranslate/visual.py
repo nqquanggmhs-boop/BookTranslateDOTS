@@ -125,7 +125,8 @@ def _identity(name: str) -> str:
 
 def _visual_units(text: str) -> tuple[list[str], str]:
     """Use the numeric guard's unit grammar even when there is no number."""
-    text = INLINE.sub("", text).replace("µ", "μ").replace("−", "-").replace("⁄", "/")
+    text = unicodedata.normalize("NFC", INLINE.sub("", text))
+    text = text.replace("µ", "μ").replace("−", "-").replace("⁄", "/")
     text = re.sub(r"^A (?=[a-z])", "", text)  # not Amperes in "A paper model"
     text = _SUPER.sub(lambda m: "^" + unicodedata.normalize("NFKC", m[0]), text)
     text = re.sub(r"°\s+([CF])\b", r"°\1", text)
@@ -155,7 +156,7 @@ def _retention(row: dict, key: str) -> None:
     after, after_rest = _visual_units(row["translation"])
     require(before == after, f"{key}: preserve visual unit symbols")
     if row["kind"] == "label":
-        mark = re.compile(r"[/±∓×÷]|(?<!\w)[+-](?!\w)")
+        mark = re.compile(r"[/±∓₊₋×÷]|(?<!\w)[+-](?!\w)")
         require(mark.findall(before_rest) == mark.findall(after_rest), f"{key}: changed visual marks")
     # Scientific abbreviations and symbols can be retained. This heuristic cannot
     # prove language, detect omitted OCR, or establish the meaning of a term.

@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import unicodedata
 import unittest
 
 from booktranslate.adapters import gmhs_batch
@@ -291,3 +292,28 @@ class VisualReview(unittest.TestCase):
         report["reflow_page_count"] = 2
         self.audit.write_bytes(encode(report))
         self.assertEqual(visual(*self.args, self.dest, self.audit)["status"], "needs_visual_review")
+
+    def test_visual_label_must_keep_subscript_signs(self):
+        row = next(r for r in self.rows if r["id"] == "x")
+        row["text"] = "This direction₊"
+        pristine = self.dest
+        for i, bad in enumerate(("Hướng này₋", "Hướng này")):
+            with self.subTest(translation=bad):
+                self.dest = pristine.with_name(f"subscript-result-{i}")
+                self.values["x"] = bad
+                self.save()
+                self.rejects(self.prepare(f"subscript-{i}"), "changed visual marks")
+        self.dest = pristine
+        self.values["x"] = "Hướng này₊"
+        self.save()
+        self.assertEqual(self.submit(self.prepare("subscript-same"))["status"],
+                         "visual_evidence_recorded")
+
+    def test_valid_decomposed_standalone_unit_alias(self):
+        for uid in ("x", "t_rows-r1c2"):
+            row = next(r for r in self.rows if r["id"] == uid)
+            row["text"] = "Time (min)"
+            self.values[uid] = unicodedata.normalize("NFD", "Thời gian (phút)")
+        self.save()
+        self.assertEqual(self.submit(self.prepare("normalized-unit"))["status"],
+                         "visual_evidence_recorded")
