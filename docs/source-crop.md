@@ -9,8 +9,8 @@ sửa PDF, không xóa nhãn, không cần tài khoản hoặc dịch vụ ngoà
    **PDF** từ 1, không dùng số trang in thay thế.
 2. Đo bốn tọa độ (trái, trên, phải, dưới) bằng điểm từ góc trên trái của trang PDF.
    Chọn DPI nguyên 300–600 sao cho các biên chạm lưới pixel tại DPI đã chọn.
-   Chỉ hỗ trợ trang thẳng, cropbox/media box trùng nhau, không có annotation
-   hoặc đơn vị PDF tùy chỉnh; nếu khác thì giữ nguyên nguồn và kiểm thủ công.
+   Chỉ hỗ trợ trang thẳng, cropbox/media box trùng nhau, đơn vị PDF chuẩn.
+   Mặc định từ chối trang có chú thích PDF; ngoại lệ hẹp ở dưới.
 3. Chạy với Python 3.12 và gói cục bộ Pillow, pypdf, pypdfium2; không tải
    font/gói từ tài liệu. Ví dụ trung tính:
 
@@ -24,6 +24,27 @@ nguồn, đo, DPI và môi trường PDFium trên cùng đường dẫn dựng c
 ảnh và băm; khác phiên bản, hệ thống hoặc đường dẫn dựng khác (ví dụ dựng cả
 trang xong mới xén) có thể thay độ khử răng cưa. Không yêu cầu hai đường dựng
 khác nhau có cùng byte. Nếu băm thay đổi, kiểm một bộ bằng chứng mới.
+
+## Trang có liên kết nằm ngoài hình
+
+Sau khi kiểm nguồn, có thể thêm `--allow-outside-links` vào lệnh trên. Công cụ
+chỉ nhận tối đa 512 chú thích dạng `/Link` hình chữ nhật đơn giản. Cả pypdf
+và PDFium phải xác nhận cùng số lượng, loại và vị trí. Viền tối đa 1 pt,
+khoảng cách đến hình phải **lớn hơn 2 pt**. Nếu có hình dạng khác, khung
+đảo chiều, phạm vi hiển thị chưa rõ, `/AP`, `/QuadPoints`, hoặc bất kỳ
+liên kết nào quá gần, dừng để kiểm thủ công. Không sửa PDF hay xóa liên kết
+để chạy lại.
+
+PDFium dựng từ nguyên bộ byte nguồn với lớp chú thích bật. Trong biên nhận,
+`outside_links` ghi SHA-256 PDF, trang vật lý, từng `rects_pdf_pt` tính từ
+góc dưới trái và `boxes_pt` từ góc trên trái theo thứ tự nguồn. So khớp
+`outside_links_sha256` khi kiểm; không mở hoặc ghi đích liên kết.
+
+Chỉ dùng kết quả cho **vùng hình**. [Khóa Tier 2](tier2-key.md) sẽ dựng lại
+từ nguồn sau khi kiểm độc lập, đối chiếu cả biên nhận, và chặn nếu liên kết
+chạm vùng bảo vệ của khóa hoặc chú thích hình. Không có chỗ đặt khóa thì
+dừng. [Ghép toàn trang](tier2-pages.md) vẫn từ chối trang liên kết vì chưa
+bảo toàn được điều hướng. Không coi PNG hay bản kiểm vùng là bản sao 1:1.
 
 Trạng thái `needs_source_crop_review` không phải xác nhận giữ đủ thông tin.
 Mở bản gốc và PNG cạnh nhau, kiểm vùng, nhãn, biểu tượng, màu, bảng, đường kẻ

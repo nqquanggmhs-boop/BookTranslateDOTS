@@ -17,7 +17,7 @@ from .pipeline import SPLIT, assess, load_rules
 from .proof_bundle import _check_placement, _pinned
 from .proof_layout import _box, _reserve
 from .render_proofs import _font_names
-from .source_crop import capture
+from .source_crop import capture, require_clear_of_links
 from .storage import (decode, digest, encode, fields, fingerprint, identifier,
                       plain, publish, read, require, version, write_files)
 from .table_proofs import _lines, _near
@@ -239,7 +239,7 @@ def build(project, source_pdf, scope, expected, key, font, out, review=None, rev
     crop = src["crop"]
     require(isinstance(crop, dict), "missing crop receipt")
     png, measured = capture(read(source_pdf, 256*1024*1024), crop.get("source_pdf_sha256"),
-                            cap["page"], art, crop.get("dpi"))
+                            cap["page"], art, crop.get("dpi"), allow_outside_links="outside_links" in crop)
     require(_same_crop(measured, crop) and _near(measured["page_size_pt"], page["size"])
             and png == run.source.assets[cap["asset"]], "wrong receipt or changed source plate")
     target = _pinned(key, src["key_sha256"])
@@ -264,6 +264,9 @@ def build(project, source_pdf, scope, expected, key, font, out, review=None, rev
     with Image.open(BytesIO(png), formats=("PNG",)) as image:
         for mode in _MODES:
             plan = _plan(page, art, cap, src["key_bbox"], mode, side["tables"])
+            if mode == "original" and "outside_links" in measured:
+                for box in plan[2:]:  # Caption and key are protected too.
+                    require_clear_of_links(box, measured["outside_links"])
             data = _render(image, rows, plan, names, mode, pin)
             files[f"tier2-{mode}.pdf"] = data
             proofs[mode] = dict(sha256=digest(data), page_size=plan[0], art=plan[1],
