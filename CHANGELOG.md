@@ -4,6 +4,8 @@
 
 ### Tính năng
 
+- #26: [Liên kết chú thích bảng](docs/table-links.md) nội bộ cùng trang, có kiểm đích độc lập ở cả hai PDF; mặc định dừng trên nguồn có chú thích.
+
 - #26: [Kiểm chữ trong bảng đã đo](docs/table-proofs.md) với phông nghiêng, chỉ số, dấu ✓ và ô trống. Đối chiếu lớp chữ gốc và đọc lại hai PDF. Chặn trang có liên kết chưa hỗ trợ; không cấp chứng nhận trang.
 
 - #20: [Phiếu kiểm hình và hai bố cục](docs/visual.md) ràng buộc nguồn, hai PDF và báo cáo dàn trang. Phân biệt thay chữ trực tiếp với ảnh giữ nguyên có khóa dịch; không thay đổi xuất v1.

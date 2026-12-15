@@ -125,3 +125,5 @@ python -m booktranslate.table_proofs @src @extra --review inline-reviewed.json -
 - Đây vẫn là **vùng bảng** cần kiểm bằng mắt. Không ghép trang, không thêm
   đoạn văn giả khi trang chỉ có bảng; không thay phiếu chứng nhận cuối.
   Kiểm mẫu trung tính: `python -B -m unittest tests.test_table_inline -v`.
+
+Kiểm riêng [liên kết chú thích cùng trang](table-links.md) bằng cờ rõ ràng; không tự bỏ liên kết.

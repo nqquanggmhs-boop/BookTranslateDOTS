@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import unicodedata
 
-from . import table_inline
+from . import table_inline, table_links
 from .guardrails import INLINE
 from .pipeline import SPLIT
 from .proof_layout import _reserve
@@ -181,7 +181,7 @@ def _outline(w, h):
     return [d, d, w-2*d, h-2*d]
 
 
-def _render(table, rows, mode, names, pin):
+def _render(table, rows, mode, names, pin, links=None):
     from reportlab.pdfgen.canvas import Canvas
 
     size, placement = _plan(table, rows, mode)
@@ -223,10 +223,17 @@ def _render(table, rows, mode, names, pin):
                     text.append((line, matrix, baseline, points))
         canvas.restoreState()
         positions[row["id"]] = dict(bbox=box, rotated=angle, font_pt=points, lines=len(lines))
+    if links is not None:
+        table_links.draw(canvas, links)
     canvas.save()
     data = buf.getvalue()
     _readback(data, size, pin, strokes, text, inline=inline)
-    return data, dict(page=1, size=size, positions=positions, pdf_sha256=digest(data))
+    record = dict(page=1, size=size, positions=positions, pdf_sha256=digest(data))
+    if links is not None:
+        actual = table_links.inspect(data, 1, size, rows, positions=positions)
+        require(encode(actual) == encode(links), "stale link plan or altered raster")
+        record["footnotes"] = actual
+    return data, record
 
 
 def prepare(batch, layout, grid, rules, glossary, geometry, parts, font):
@@ -257,6 +264,15 @@ def prepare(batch, layout, grid, rules, glossary, geometry, parts, font):
 
 def make_proofs(inputs, review, pin):
     table, rows, ttf, form = inputs
+    if "source_links" in form:
+        pins = form["source_links"]["links"]
+        trial = {}
+        for mode in _MODES:
+            data, record = _render(table, rows, mode, _font_names(ttf), "0"*64)
+            trial[mode] = table_links.inspect(data, 1, record["size"], rows,
+                                              positions=record["positions"], pins=pins)
+        checks = {f"link:{p['ordinal']}": False for p in pins}
+        form = dict(form, link_plan=trial, checked={**form["checked"], **checks})
     if review is None and pin is None:
         return {"table-review.json": encode(form)}
     require(review and pin, "supply review and independent SHA-256 together")
@@ -274,8 +290,10 @@ def make_proofs(inputs, review, pin):
     audit = dict(schema=1, purpose=form["purpose"], geometry_sha256=form["geometry_sha256"],
                  review_sha256=pin, page=table["page"], book_page=table["book_page"],
                  table=table["table"], slots=table["slots"], status="needs_visual_review")
+    if "source_links" in form:
+        audit.update(source_links=form["source_links"], source_pdf_sha256=form["source_pdf_sha256"])
     for mode in _MODES:
-        data, audit[mode] = _render(table, rows, mode, names, pin)
+        data, audit[mode] = _render(table, rows, mode, names, pin, form.get("link_plan", {}).get(mode))
         files[f"table-{mode}.pdf"] = data
     files["table-audit.json"] = encode(audit)
     return files
@@ -288,6 +306,8 @@ def main(argv=None):
     cli.add_argument("--source-pdf", type=Path)
     cli.add_argument("--source-sha256")
     cli.add_argument("--italic", type=Path)
+    cli.add_argument("--linked-footnotes", action="store_true",
+                     help="strictly measured same-page internal references to table footnotes")
     cli.add_argument("--review", type=Path)
     cli.add_argument("--expected")
     args = cli.parse_args(argv)
@@ -295,9 +315,9 @@ def main(argv=None):
         inputs = prepare(args.batch, args.layout, args.grid, args.rules, args.glossary,
                          args.geometry, args.parts, args.font)
         rich = (args.source_pdf, args.source_sha256, args.italic)
-        if any(arg is not None for arg in rich):
+        if args.linked_footnotes or any(arg is not None for arg in rich):
             require(all(rich), "supply --source-pdf, --source-sha256 and --italic together")
-            inputs = table_inline.bind(inputs, *rich)
+            inputs = table_inline.bind(inputs, *rich, linked=args.linked_footnotes)
         files = make_proofs(inputs, args.review, args.expected)
         with publish(args.out) as staging:
             write_files(staging, files)

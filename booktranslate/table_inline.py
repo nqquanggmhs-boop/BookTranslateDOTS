@@ -122,7 +122,7 @@ def _source_text(raw, table, rows):
         raise ValueError("cannot verify measured source text") from exc
 
 
-def bind(inputs, source_pdf, expected, italic):
+def bind(inputs, source_pdf, expected, italic, *, linked=False):
     """Review the actual page identity. Do not lose unresolved source links."""
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
@@ -138,7 +138,15 @@ def bind(inputs, source_pdf, expected, italic):
                 and all(abs(float(a) - b) < .01 for a, b in
                         zip(page.mediabox, [0, 0, *table["size"]], strict=True)),
                 "source size, crop or rotation differs")
-        require("/Annots" not in page, "source annotations: hold for measured link review")
+        if linked:
+            from . import table_links
+
+            info = table_links.inspect(raw, table["page"], table["size"], rows, pdf=pdf)
+            info.update(table_bbox=table["bbox"], page_size=table["size"],
+                        page_object=[page.indirect_reference.idnum, page.indirect_reference.generation])
+            form = dict(form, source_links=info)
+        else:
+            require("/Annots" not in page, "source annotations: hold for measured link review")
     except PyPdfError as exc:
         raise ValueError("unreadable source PDF") from exc
     for row in rows:
@@ -150,7 +158,8 @@ def bind(inputs, source_pdf, expected, italic):
     _source_text(raw, table, rows)
     font = read(italic, 16 * 1024 * 1024)
     return (table, rows, dict(normal=normal, italic=font),
-            dict(form, purpose="inline_table_region_only", source_pdf_sha256=expected,
+            dict(form, purpose="linked_table_region_only" if linked else "inline_table_region_only",
+                 source_pdf_sha256=expected,
                  italic_sha256=digest(font)))
 
 
