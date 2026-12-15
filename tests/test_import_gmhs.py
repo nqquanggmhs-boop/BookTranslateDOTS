@@ -205,6 +205,83 @@ class GMHSVisualTests(unittest.TestCase):
                 self.run_import(batch, layout)
             self.assertFalse(self.out.exists())
 
+    def test_boundary_touching_labels_and_standalone_units_keep_exact_text(self):
+        batch, layout = pair()
+        fig = batch["units"][0]
+        fig["vi"] = "Mẫu giấy"
+        fig["tier1_axis_candidates"][0]["text_en"] = "°C"
+        fig["tier1_axis_candidates"][1]["text_en"] = "mL/kg"
+        layout["pages"][0]["regions"][0]["tier1_axis_candidates"] = fig["tier1_axis_candidates"]
+        fig["tier1_axis_vi"][0]["text_vi"] = "mL/kg"
+        fig["tier1_axis_vi"][1].update(bbox=[12, 15, 99, 30], text_vi="°C")
+        batch["units"][2]["rows_en"][1][1] = "cm"
+        layout["pages"][0]["regions"][2]["rows_en"][1][1] = "cm"
+        batch["units"][2]["rows_vi"][1][1] = "cm"
+        self.run_import(batch, layout)
+        records = {r["id"]: (r["text"], r["vi"]) for r in assess(self.path).segments}
+        self.assertEqual(records["fig-label-1"], ("°C", "°C"))
+        self.assertEqual(records["fig-label-2"], ("mL/kg", "mL/kg"))
+        self.assertEqual(records["data_rows-r2c2"], ("cm", "cm"))
+
+    def test_reject_conflicting_effective_label_boxes_via_cli(self):
+        for mode in ("same", "overlap", "pending"):
+            batch, layout = pair()
+            labels = batch["units"][0]["tier1_axis_vi"]
+            colliding = labels[0]["bbox"]
+            if mode == "pending":
+                labels.pop(0)
+            labels[-1]["bbox"] = colliding if mode != "overlap" else [16, 32, 105, 42]
+            with self.subTest(mode=mode):
+                self.assert_cli_refused(batch, layout, "overlapping label placements")
+
+    def test_reject_rotated_tables_extra_rows_and_spans_via_cli(self):
+        for location, value, diagnostic in (
+                ("graphic_region", {"rotated": True}, "rotated"),
+                ("graphic_region", {"rotated": 90}, "rotated"),
+                ("graphic_region", {"cell_rowspans": [[0, 0, 2]]}, "merged"),
+                ("graphic_region", {"rows_vi": [["Màu cam"]]}, "unexpected table row content"),
+                ("text_region", {"rotated": 270}, "rotated"),
+                ("text_region", {"rows_vi": [["Màu cam"]]}, "unexpected table row content"),
+                ("graphic_unit", {"rows_en": [["Object A"]], "rows_vi": [["Vật A"]]},
+                 "unexpected table row content"),
+                ("graphic_unit", {"rotated": 90}, "rotated"),
+                ("text_unit", {"cell_rowspans": [[0, 0, 2]]}, "merged"),
+                ("text_unit", {"cell_colspans": [[0, 0, 2]]}, "merged"),
+                ("text_unit", {"rotated": 180}, "rotated"),
+                ("text_unit", {"cell_colspans": False}, "merged")):
+            batch, layout = pair()
+            regions = layout["pages"][0]["regions"]
+            records = dict(graphic_region=regions[1], text_region=regions[2],
+                           graphic_unit=batch["units"][1], text_unit=batch["units"][2])
+            records[location].update(value)
+            with self.subTest(location=location, value=value):
+                self.assert_cli_refused(batch, layout, diagnostic)
+
+    def test_reject_boolean_or_malformed_printed_page_via_cli(self):
+        for observed, claimed in ((1, [True]), (True, [1]), (0, [0]), (1, [1.0]),
+                                  (1, 1), (1, [1, 2]), (1, [2]), (1, [None])):
+            batch, layout = pair()
+            layout["pages"][0]["book_page"] = observed
+            batch["book_pages"] = claimed
+            with self.subTest(observed=observed, claimed=claimed):
+                self.assert_cli_refused(batch, layout, "printed page")
+
+    def assert_cli_refused(self, batch, layout, message):
+        self.batch.write_bytes(encode(batch))
+        self.layout.write_bytes(encode(layout))
+        with TemporaryDirectory(dir=self.root) as case:
+            folder = Path(case)
+            out = folder / "project"
+            argv = [str(self.batch), "--layout", str(self.layout), "--assets", str(self.assets),
+                    "--out", str(out), "--book", "paper", "--chapter", "C3", "--title", "Paper"]
+            output = StringIO()
+            with redirect_stdout(StringIO()), redirect_stderr(output):
+                result = main(argv)
+            self.assertEqual(result, 2, output.getvalue())
+            self.assertIn(message, output.getvalue())
+            self.assertFalse(out.exists())
+            self.assertFalse(list(folder.glob(".booktranslate-*")))
+
     def test_cli_fresh_output_only(self):
         batch, layout = pair()
         self.batch.write_bytes(encode(batch))

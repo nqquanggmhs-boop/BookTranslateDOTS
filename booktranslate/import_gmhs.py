@@ -18,6 +18,25 @@ def _inside(box: list, outer: list) -> tuple:
     return tuple(box)
 
 
+def _overlap(a: tuple, b: tuple) -> bool:
+    return max(a[0], b[0]) < min(a[2], b[2]) and max(a[1], b[1]) < min(a[3], b[3])
+
+
+def _printed(page: object) -> bool:
+    # None explicitly means unknown. A JSON bool or numeric float is not a folio.
+    return page is None or (type(page) is int and 1 <= page <= 1_000_000)
+
+
+def _table_geometry(record: dict, row_fields: tuple = ()) -> None:
+    rotation = record.get("rotated", False)
+    require(rotation is False or (type(rotation) is int and rotation == 0),
+            "rotated table needs reviewed geometry")
+    require(all(record.get(k, []) == [] for k in ("cell_colspans", "cell_rowspans")),
+            "merged table cells need a reviewed cell map")
+    require(all(k in row_fields or record.get(k, []) == [] for k in ("rows_en", "rows_vi")),
+            "unexpected table row content")
+
+
 def _records(value: object) -> list:
     require(isinstance(value, list) and all(isinstance(r, dict) for r in value),
             "expected an array of records")
@@ -33,7 +52,9 @@ def _english(row: dict) -> str:
 def _labels(unit: dict, area: list, side: dict, figure: dict) -> list[dict]:
     """Bind by exact source box, not by translation order or approximate text."""
     targets = {}
-    for target in _records(unit.pop("tier1_axis_vi", [])):
+    translated = _records(unit.pop("tier1_axis_vi", []))
+    require(len(translated) <= 2048, "too many labels in one image; split or inspect")
+    for target in translated:
         box = _inside(target.get("bbox"), area)
         key = _inside(target["redact_bbox"], area) if "redact_bbox" in target else box
         require(key not in targets, "duplicate label target")
@@ -41,8 +62,9 @@ def _labels(unit: dict, area: list, side: dict, figure: dict) -> list[dict]:
         plain(target.get("text_vi"), "label translation (separate masks require review)")
         targets[key] = target
 
-    uid, seen, labels = unit["uid"], set(), []
+    uid, seen, labels, placements = unit["uid"], set(), [], []
     candidates = _records(unit.pop("tier1_axis_candidates", []))
+    require(len(candidates) <= 2048, "too many labels in one image; split or inspect")
     for index, candidate in enumerate(candidates, 1):
         key = _inside(candidate.get("bbox"), area)
         require(key not in seen, "duplicate source label")
@@ -57,8 +79,13 @@ def _labels(unit: dict, area: list, side: dict, figure: dict) -> list[dict]:
             if "redact_bbox" in target:
                 figure.setdefault("redactions", {})[sid] = [target["redact_bbox"]]
         side["tier1_axis_candidates"][sid] = candidate
+        box = (target or candidate)["bbox"]
+        effective = tuple(box)
+        require(not any(_overlap(effective, old) for old in placements),
+                "overlapping label placements in the same image")
+        placements.append(effective)
         labels.append(dict(id=sid, kind="label", text=text, page=unit["page"],
-                           asset=unit["image"], bbox=(target or candidate)["bbox"]))
+                           asset=unit["image"], bbox=box))
     require(not targets, "unmatched label; supply a source candidate or review its mask")
     return labels
 
@@ -84,7 +111,9 @@ def _index(batch: dict, layout: dict, chapter: str, side: dict) -> tuple[dict, d
         size = [row.get("width"), row.get("height")]
         _box([0, 0, *size])
         pages[page] = dict(chapter=chapter, page=page, size=size, boxes={}, figures={})
-        side["book_pages"][str(page)] = row.get("book_page")
+        folio = row.get("book_page")
+        require(_printed(folio), "invalid printed page in layout")
+        side["book_pages"][str(page)] = folio
         seen = set()
         for region in _records(row.get("regions")):
             rid = identifier(region.get("id"))
@@ -93,8 +122,7 @@ def _index(batch: dict, layout: dict, chapter: str, side: dict) -> tuple[dict, d
             kind = plain(region.get("kind"), "region kind")
             require(not region.get("tier1_axis_vi"), "translations belong in the batch")
             if kind == "table":
-                require(not (region.get("graphic_body") and region.get("rows_en")),
-                        "mixed graphic and text body")
+                _table_geometry(region, () if region.get("graphic_body") else ("rows_en",))
                 for suffix, key in (("title", "title_en"), ("foot", "footnote_en")):
                     if region.get(key):
                         sid = identifier(f"{rid}_{suffix}")
@@ -113,9 +141,8 @@ def _index(batch: dict, layout: dict, chapter: str, side: dict) -> tuple[dict, d
                 require(uid not in regions, "duplicate graphic")
                 regions[uid] = (page, region)
             elif kind == "table":
-                require(not any(region.get(k) for k in ("cell_colspans", "cell_rowspans",
-                            "image", "tier1_axis_candidates", "rotated")),
-                        "complex table needs a reviewed cell map")
+                require(not (region.get("image") or region.get("tier1_axis_candidates")),
+                        "text table needs a reviewed cell map")
                 sid = identifier(rid + "_rows")
                 require(sid not in side["tables"], "duplicate table")
                 side["tables"][sid] = dict(page=page, rows_en=region.get("rows_en"),
@@ -128,7 +155,10 @@ def _index(batch: dict, layout: dict, chapter: str, side: dict) -> tuple[dict, d
                 pages[page]["boxes"][rid] = [region["bbox"]]
     require(sorted(pages) == selected, "missing layout page")
     if "book_pages" in batch:
-        require(batch["book_pages"] == [side["book_pages"][str(p)] for p in selected],
+        claimed = batch["book_pages"]
+        require(isinstance(claimed, list) and all(_printed(p) for p in claimed),
+                "invalid printed pages in batch")
+        require(claimed == [side["book_pages"][str(p)] for p in selected],
                 "printed pages differ")
     side["pages"] = [pages[p] for p in selected]
     return pages, regions
@@ -139,6 +169,9 @@ def _graphics(batch: dict, pages: dict, regions: dict, side: dict) -> dict:
     for unit in _records(batch.get("units")):
         uid, page = identifier(unit.get("uid")), _number(unit.get("page"))
         require(page in pages, "unit outside layout")
+        kind = unit.get("kind")
+        _table_geometry(unit, ("rows_en", "rows_vi") if kind == "table_rows" else ())
+        require(type(unit.get("graphic_body", False)) is bool, "invalid graphic_body")
         if uid in side["table_parts"] or unit.get("kind") in ("table_title", "table_footnote"):
             require(side["table_parts"].get(uid) == dict(page=page, text=unit.get("en"),
                                                          kind=unit.get("kind")), "stale table part")
