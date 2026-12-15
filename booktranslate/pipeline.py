@@ -46,10 +46,15 @@ def _script_view(text: str) -> tuple[list, str]:
         region = parts[i].replace(SPLIT, " ")
         numbers, _ = _numbers(region)
         if depth:
-            # Keep sign, order and zeros. A split must not divide an index.
-            active |= bool(numbers)
+            # The numeric tokenizer associates signs with the next number;
+            # pin suffixes too, including a sign isolated by a nested tag.
+            compact = "".join(region.replace("−", "-").split())
+            marks = "".join(c for c in compact if c.isdigit() or c in "+-±∓⁺⁻₊₋")
+            if not numbers and marks != compact:  # e.g. a hyphen in a note
+                marks = ""
+            active |= bool(numbers or marks)
             split = SPLIT in parts[i] or parts[i - 2].rstrip().endswith(SPLIT)
-            profile.append((numbers, sum(c.isdigit() for c in region), split))
+            profile.append((numbers, marks, split))
         else:
             # Reordering unrelated quantities in one region remains a warning.
             tail = region.rstrip()

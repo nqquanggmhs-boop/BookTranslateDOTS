@@ -171,6 +171,15 @@ class Workflow(unittest.TestCase):
             ("10<sup>3</sup> cm", "10<sup></sup>3 cm"),
             ("10<sup>3</sup> cm", "1<sup>03</sup> cm"),
             ("10<sup>3</sup> cm", "10<sup>−3</sup> cm"),
+            ("X<sup>2+</sup>", "X<sup>2</sup>+"),
+            ("X<sup>2+</sup>", "X+<sup>2</sup>"),
+            ("X<sup>2</sup>+", "X<sup>2+</sup>"),
+            ("X<sub>2+</sub>", "X<sub>2</sub>"),
+            ("X<sup>2−</sup>", "X<sup>2+</sup>"),
+            ("X<sup>2±</sup>", "X<sup>±2</sup>"),
+            ("X<sub>2<em>+</em></sub>", "X<sub>2<em></em></sub>+"),
+            ("X<sup>2<sub>3</sub>+</sup>", "X<sup>2<sub>3</sub></sup>+"),
+            ("2<sup>+</sup>", "2<sup></sup>+"),
             ("10<sup>−3</sup> cm", "10−<sup>3</sup> cm"),
             ("X<sub>0</sub>0", "X0<sub>0</sub>"),
             ("X<sub>2</sub>", "X<sub></sub>2"),
@@ -195,6 +204,10 @@ class Workflow(unittest.TestCase):
             ("10<sup>3</sup> cm", "10 <sup> 3 </sup> cm"),
             ("1.5<sup>−3</sup> cm", "1,5<sup>- 3</sup> cm"),
             ("A<sub>+1.5</sub>", "A<sub> +1,5 </sub>"),
+            ("X<sup>2−</sup>", "X<sup> 2 - </sup>"),
+            ("X<sub>2<em>+</em></sub>", "X<sub> 2 +<em></em></sub>"),
+            ("2<sup>+</sup>", "2<sup> + </sup>"),
+            ("X<sup>See end-note</sup>", "X<sup>Xem ghi chú</sup>"),
             ("10<sup><b>−3</b></sup> cm", "10<sup><b>-3</b></sup> cm"),
             ("2.5 cm<sup>2</sup>", "2,5 cm<sup>2</sup>"),
             ("X<sup>See note</sup> 1 cm", "1 cm X<sup>Xem ghi chú</sup>"),
@@ -232,12 +245,20 @@ class Workflow(unittest.TestCase):
             "2 cm and 3 cm<sup>2</sup>", "3 cm và 2 cm<sup>2</sup>"))
 
     def test_cli_blocks_moved_exponent_even_after_manual_decision(self):
+        self.check_script_gate("Length: 10<sup>3</sup> cm.", "Chiều dài: 10<sup></sup>3 cm.",
+                               "Chiều dài: 10<sup>3</sup> cm.")
+
+    def test_cli_blocks_moved_suffix_even_after_manual_decision(self):
+        self.check_script_gate("Paper: Label <sup>2+</sup>.", "Giấy: Nhãn <sup>2</sup>+.",
+                               "Giấy: Nhãn <sup>2+</sup>.")
+
+    def check_script_gate(self, original, misplaced, corrected):
         path = self.directory / "source.json"
         source = obj(path)
-        source["chapters"][0]["segments"][2]["text"] = "Length: 10<sup>3</sup> cm."
+        source["chapters"][0]["segments"][2]["text"] = original
         path.write_bytes(encode(source))
         values = {u["uid"]: u["vi"] for u in obj(self.translations)["units"]}
-        values["a3"] = "Chiều dài: 10<sup></sup>3 cm."
+        values["a3"] = misplaced
         packet = load_project(self.path)
         self.translations.write_bytes(encode(packet.packet(values)))
         proof = self.temp / "proof"
@@ -248,7 +269,7 @@ class Workflow(unittest.TestCase):
                                             "--out", self.out, code=2))
         self.assertFalse(self.out.exists())
 
-        values["a3"] = "Chiều dài: 10<sup>3</sup> cm."
+        values["a3"] = corrected
         self.translations.write_bytes(encode(packet.packet(values)))
         self.cli("check", self.path, "--out", self.temp / "corrected")
         self.cli("release", self.path, "--review", self.approval, "--out", self.out, code=2)

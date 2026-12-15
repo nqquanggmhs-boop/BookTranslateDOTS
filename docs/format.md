@@ -85,7 +85,7 @@ Khi trích nội dung **có chữ số** làm chứng cứ, đáp án đúng c�
 
 ### Chỉ số trên và dưới trong bản dịch
 
-Với `<sup>` hoặc `<sub>` chứa số, giữ cơ số, dấu và từng chữ số trong đúng vùng. Ví dụ `10<sup>3</sup> cm` không được biến thành `10<sup></sup>3 cm` hoặc `1<sup>03</sup> cm`. Không đặt `||SPLIT||` giữa cơ số và chỉ số, hay trong chỉ số. Khi phát hiện thay đổi này, `check` báo lỗi `numeric_script` và `release` không xuất. Đổi dấu thập phân từ chấm sang phẩy hoặc dùng dấu trừ Unicode tương đương vẫn được phép. Kiểm tra không viết lại thẻ hoặc dữ liệu gốc.
+Với `<sup>` hoặc `<sub>` chứa số, giữ cơ số, dấu và từng chữ số trong đúng vùng. Ví dụ `10<sup>3</sup> cm` không được biến thành `10<sup></sup>3 cm` hoặc `1<sup>03</sup> cm`. Dấu sau chữ số cũng thuộc chỉ số: `X<sup>2+</sup>` không được biến thành `X<sup>2</sup>+`. Không đặt `||SPLIT||` giữa cơ số và chỉ số, hay trong chỉ số. Khi phát hiện thay đổi này, `check` báo lỗi `numeric_script` và `release` không xuất. Đổi dấu thập phân từ chấm sang phẩy hoặc dùng dấu trừ Unicode tương đương vẫn được phép. Kiểm tra không viết lại thẻ hoặc dữ liệu gốc.
 
 Đổi thứ tự các lượng không gắn với chỉ số trong cùng vùng vẫn có thể báo `number_order`. Số liền nhau, chẳng hạn cơ số và số mũ, có thể báo `numeric_ambiguous` dù các chỉ số khớp; hãy đối chiếu công thức trước khi xác nhận. Đây không phải bộ giải toán, không xác định được biến hoặc nhãn đúng theo ngữ cảnh. Kiểm tra này áp dụng cho bản dịch, chưa cho ranh giới trích dẫn học liệu có thẻ.
 
