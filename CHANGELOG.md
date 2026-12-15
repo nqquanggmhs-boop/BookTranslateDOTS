@@ -15,6 +15,8 @@
 
 ### Sửa lỗi
 
+- #49: [Rà soát số trích dẫn sau dấu chấm](docs/format.md#chỉ-số-trên-và-dưới-trong-bản-dịch) trong đoạn văn thay vì đọc nhầm thành số thập phân. Vẫn yêu cầu xác nhận từng cảnh báo và kiểm tra thuật ngữ ở ranh giới số. Không đổi định dạng v1.
+
 - #20, #26: Cho phép [trích hình](docs/source-crop.md) khi đã xác minh từng liên kết nằm ngoài vùng đo. Giữ chặn ghép toàn trang có liên kết; không đổi xuất v1.
 - #8: Chặn phương án MCQ và lời dẫn cùng loại bị lặp do dấu tiếng Việt viết tách rời, kể cả khi có thẻ nhấn mạnh. Giữ nguyên yêu cầu trích dẫn chính xác và định dạng v1. [Quy tắc so trùng](docs/format.md#4-học-liệu-và-truy-nguồn).
 - #5 (phần học liệu): Tránh cắt sai giới hạn số khi câu có thẻ hoặc dấu tiếng Việt tách rời; giữ trọn số thập phân, phân số, chỉ số và số mũ trong MCQ, flashcard và cloze. Không thay chuỗi bằng chứng gốc hoặc schema v1.
