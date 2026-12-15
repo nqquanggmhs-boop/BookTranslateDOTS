@@ -318,6 +318,72 @@ class Workflow(unittest.TestCase):
         self.drafts.write_bytes(encode(data))
         self.assertTrue(assess(self.path).blocked)
 
+    def test_duplicate_choices_and_same_kind_prompts_block_cli(self):
+        question, flash, cloze = obj(self.drafts)["items"]
+        # Both cloze citations are exact; their *display keys* must still collide.
+        hidden = "BÊN\u00a0" + normalize("NFD", "trái")
+        other = f"DẤU  xanh chỉ về {hidden}."
+        packet = obj(self.translations)
+        next(u for u in packet["units"] if u["uid"] == "a2")["vi"] += " " + other
+        self.translations.write_bytes(encode(packet))
+
+        cases = [
+            ([question, dict(question, id="Q2", stem=normalize("NFD", question["stem"]))],
+             "Q2: duplicate prompt"),
+            ([flash, dict(flash, id="F2", front="DẤU\t xanh chỉ " + normalize("NFD", "HƯỚNG NÀO?"))],
+             "F2: duplicate prompt"),
+            ([cloze, dict(cloze, id="C2", evidence=other, hide=hidden)], "C2: duplicate prompt"),
+        ]
+        for label in [normalize("NFD", "bên trái"), " " + hidden + "\n",
+                      "<strong>bên trái</strong>", "b<i>e</i>\u0302n  TRÁI"]:
+            changed = deepcopy(question)
+            changed["options"][0]["text"] = label
+            cases.append(([changed], "Q1: duplicate options"))
+        for index, (items, expected) in enumerate(cases):
+            self.drafts.write_bytes(encode({"schema": 1, "items": items}))
+            for args in (("check", self.path), ("release", self.path, "--review", self.approval)):
+                with self.subTest(case=index, action=args[0]):
+                    out = self.temp / f"{args[0]}-{index}"
+                    self.assertIn(expected, self.cli(*args, "--out", out, code=2))
+                    self.assertFalse(out.exists())
+
+    def test_duplicate_keys_do_not_relax_quotes(self):
+        question, flash, cloze = obj(self.drafts)["items"]
+        question["options"][1]["text"] = normalize("NFD", "bên trái")
+        flash["evidence"] = normalize("NFD", flash["evidence"])
+        cloze["hide"] = normalize("NFD", cloze["hide"])
+        for item, error in [(question, "correct option must quote"),
+                            (flash, "evidence must quote"), (cloze, "cloze span")]:
+            self.drafts.write_bytes(encode({"schema": 1, "items": [item]}))
+            with self.subTest(kind=item["type"]), self.assertRaisesRegex(ValueError, error):
+                assess(self.path)
+
+    def test_distinct_study_items_keep_spelling_order_and_source(self):
+        data = obj(self.drafts)
+        question, flash, cloze = data["items"]
+        # Shared wording across kinds is allowed. Different accents and blanks matter.
+        flash["front"] = normalize("NFD", question["stem"])
+        data["items"].extend([dict(flash, id="F2", front="Dầu xanh chỉ về đâu?"),
+                              dict(cloze, id="C2", hide="Dấu xanh")])
+        original = assess(self.path).items[0]["source"]
+        for index, labels in enumerate([
+            [normalize("NFD", "bên trải"), "bên trái", "−5 cm", "+5 cm"],
+            ["X2", "bên trái", "X<sup>2</sup>", "X<sub>2</sub>"],
+            ["2 cm²", "bên trái", "2 cm2", "2 mm²"],
+        ]):
+            with self.subTest(labels=labels):
+                for option, label in zip(question["options"], labels, strict=True):
+                    option["text"] = label
+                self.drafts.write_bytes(encode(data))
+                self.approval.write_bytes(encode(self.decide()))
+                out = self.temp / f"distinct-{index}"
+                result = self.cli("release", self.path, "--review", self.approval, "--out", out)
+                self.cli("verify", out, "--expected", result["receipt_sha256"])
+                exported = obj(out / "study/mcq.json")["items"][0]
+                self.assertEqual(exported, dict(question, source=original))
+                self.assertEqual(obj(out / "study/flashcard.json")["items"][0]["front"],
+                                 flash["front"])
+
     def test_book_only_no_study_file_or_claim_of_study_approval(self):
         cfg = obj(self.path)
         del cfg["study"]

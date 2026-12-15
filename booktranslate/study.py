@@ -143,6 +143,19 @@ def _whole_quote(text: str, quote: str) -> bool:
     return False
 
 
+_EMPHASIS = re.compile(r"</?(?:em|strong|i|b)>")
+
+
+def _duplicate_key(text: str) -> str:
+    """Compare study text only; never use this projection to establish a quote."""
+    folded = text.casefold()
+    if "<" in folded and inline_tags(folded)[1]:
+        # Remove emphasis before composing: a tag may split a Vietnamese letter
+        # from its tone mark. Keep sub/sup and don't flatten X² into X2.
+        folded = _EMPHASIS.sub("", folded)
+    return " ".join(ud.normalize("NFC", folded).split())
+
+
 def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[dict]]:
     fields(drafts, "schema items")
     version(drafts)
@@ -176,7 +189,7 @@ def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[
                 fields(opt, "text rationale")
                 name = plain(opt["text"], "option text", 2000)
                 why = plain(opt["rationale"], "rationale", 4000)
-                labels.add(" ".join(name.casefold().split()))
+                labels.add(_duplicate_key(name))
                 texts.extend([name, why])
             require(len(labels) == 4, f"{key}: duplicate options")
             require(_whole_quote(evidence, options[answer - 1]["text"]),
@@ -192,7 +205,7 @@ def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[
                     f"{key}: use exactly one unambiguous cloze span")
             prompt = evidence.replace(hidden, "{{c1::" + hidden + "}}")
             record["text"] = prompt
-        identity = (kind, " ".join(prompt.casefold().split()))
+        identity = (kind, _duplicate_key(prompt))
         require(identity not in seen_prompts, f"{key}: duplicate prompt")
         seen_prompts.add(identity)
         for value in [*texts, prompt]:
