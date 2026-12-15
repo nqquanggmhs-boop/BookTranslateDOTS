@@ -140,6 +140,12 @@ def _readback(data, size, pin, strokes, lines, *, inline=False):
     for i, (args, op) in enumerate(ops):
         require(op not in {b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"},
                 "unexpected cell fill")
+        require(op not in {b"m", b"l", b"c", b"v", b"y", b"h"},
+                "unexpected table clip or path")
+        if op in {b"W", b"W*"}:
+            require(op == b"W*" and clip is not None and i > 0 and
+                    ops[i-1][1] == b"re" and i+1 < len(ops) and ops[i+1][1] == b"n",
+                    "unexpected table clip")
         if op == b"q":
             require(current is None, "unexpected nesting")
             current = []

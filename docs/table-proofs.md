@@ -111,7 +111,11 @@ python -m booktranslate.table_proofs @src @extra --review inline-reviewed.json -
   minh được hình ảnh hoặc ngữ nghĩa.
 - Chỉ nhận chữ thường, `<i>`, `<sup>`, `<sub>` không lồng, không thuộc tính.
   Ví dụ: `<i>Giấy</i> xanh<sup>a</sup>`. Không thực thi HTML. Nội dung chỉ số
-  phải giữ nguyên. Ô chỉ có `✓` khác ô trống được đo. Không thay dấu thiếu bằng
+  phải giữ nguyên. Mốc chú thích trên dòng (một chữ ASCII, `*`, `†`, `‡`)
+  giữ nguyên ký hiệu và ranh giới số, dấu, đơn vị ở hai phía. Ví dụ
+  `5 cm<sup>a</sup>` không thể đổi thành `5 mm<sup>a</sup>` hoặc bỏ đơn vị.
+  Chỉ số khoa học hỗ trợ chữ số và dấu, phải gắn với cơ số; văn phạm mơ hồ
+  cần kiểm riêng. Ô chỉ có `✓` khác ô trống được đo. Không thay dấu thiếu bằng
   ô trống, chữ x hay ký tự tương tự. Chỉ số dùng 70% cỡ chữ, tối thiểu 5 pt.
 - Cả hai PDF đều được đọc lại bằng PDFium để kiểm chữ, mặt phông, cỡ, hướng,
   đường cơ sở, vùng nét và điểm ảnh từng đoạn chữ. Khổ trang tối đa 1.440 pt

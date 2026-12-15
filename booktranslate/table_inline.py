@@ -7,9 +7,15 @@ from math import ceil, floor
 import re
 import unicodedata
 
-from .guardrails import INLINE
+from .guardrails import INLINE, _numbers
 from .pipeline import SPLIT
 from .storage import digest, read, require
+from .table_geometry import _marks
+from .visual import _visual_units
+
+
+_NOTE = re.compile(r"[a-zA-Z*†‡]")
+_SCRIPT = re.compile(r"[+−±∓-]?[0-9]+|[+−±∓-]")
 
 
 def runs(value):
@@ -41,6 +47,40 @@ def runs(value):
     return pieces
 
 
+def _quantities(parts):
+    """Measure the plain runs without swallowing superscript footnote letters.
+
+    Quantities must be retained in order on both sides of each note. In the
+    whole view a note is a token boundary, never part of a unit; scanning it
+    too keeps a compound measurement like cm<sup>a</sup>/s together.
+    """
+    groups = [""]
+    for style, text in parts:
+        if style in ("", "i"):
+            groups[-1] += text
+        elif style == "sup" and _NOTE.fullmatch(text):
+            groups.append("")
+        else:
+            require(_SCRIPT.fullmatch(text), "unsupported inline script")
+            base = groups[-1][-1:]
+            require(base and not base.isspace(), "inline scientific script requires a base")
+            text = text.replace("−", "-")
+            if style == "sup":
+                groups[-1] += "^" + text
+            else:
+                # Keep recognized names spanning subscripts (cm H₂O), but
+                # do not fuse a subscript digit to a preceding scalar.
+                groups[-1] += (" " if base.isdigit() else "") + text
+
+    def signature(value):
+        value = value.strip()
+        nums, _ = _numbers(value)
+        units, remaining = _visual_units(value)
+        return nums, units, _marks(remaining)
+
+    return signature(" ".join(groups)), [signature(group) for group in groups]
+
+
 def check_pair(source, target):
     a, b = runs(source), runs(target)
 
@@ -48,6 +88,8 @@ def check_pair(source, target):
         return [(style, word if style != "i" else None) for style, word in parts if style]
 
     require(marks(a) == marks(b), "changed inline markers")
+    require(_quantities(a) == _quantities(b),
+            "changed inline quantities, units, signs, or note attachment")
     if "✓" in source or "✓" in target:
         require(source == target == "✓", "expected the same checkmark in this exact cell")
 
@@ -101,7 +143,10 @@ def bind(inputs, source_pdf, expected, italic):
         raise ValueError("unreadable source PDF") from exc
     for row in rows:
         if not row.get("blank"):
-            check_pair(row["text"], row["translation"])
+            try:
+                check_pair(row["text"], row["translation"])
+            except ValueError as exc:
+                raise ValueError(f"{row['id']}: {exc}") from exc
     _source_text(raw, table, rows)
     font = read(italic, 16 * 1024 * 1024)
     return (table, rows, dict(normal=normal, italic=font),

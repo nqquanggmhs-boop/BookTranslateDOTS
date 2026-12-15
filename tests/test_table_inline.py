@@ -19,14 +19,20 @@ PARTS = {"title": {"bbox": [20, 30, 50, 480], "rotated": 90},
          "foot": {"bbox": [181, 30, 240, 480], "rotated": 90}}
 
 
-def chart():
+def chart(quantities=False):
     batch, layout, grid = paper()
     region = layout["pages"][0]["regions"][0]
     title, rows, foot = batch["units"]
     title.update(en="<i>Paper</i> chart", vi="<i>Giấy</i> mẫu")
     foot.update(en="<sup>a</sup> Yellow; <sup>b</sup> Blue. Fold<sub>2</sub> −2 cm",
                 vi="<sup>a</sup> Vàng; <sup>b</sup> Xanh. Nếp<sub>2</sub> −2 cm")
-    headers = [f"{v}<sup>{m}</sup>" for v, m in zip("WXYZ", "abab")] + list("EFGH")
+    if quantities:
+        title["en"] += " −2 cm<sup>a</sup>"
+        title["vi"] += " −2 cm<sup>a</sup>"
+        foot.update(en="<sup>a</sup> Yellow; <sup>b</sup> Blue. −2 cm<sup>b</sup>",
+                    vi="<sup>a</sup> Vàng; <sup>b</sup> Xanh. −2 cm<sup>b</sup>")
+    bases = ("5 cm", "5 mg", "cm", "Z") if quantities else tuple("WXYZ")
+    headers = [f"{v}<sup>{m}</sup>" for v, m in zip(bases, "abab")] + list("EFGH")
     marks = [["✓" if (r, c) not in ((0, 3), (2, 6)) else "" for c in range(8)]
              for r in range(3)]
     en = [["Paper", *headers]] + [[color, *m] for color, m in zip(("Red", "Blue", "Pink"), marks)]
@@ -40,6 +46,34 @@ def chart():
 
 
 class InlineGuards(unittest.TestCase):
+    def test_quantity_boundaries_preserve_both_units_and_note_binding(self):
+        for source, target in [
+            ("5 cm<sup>a</sup>", "5 mm<sup>a</sup>"),
+            ("5 mg<sup>a</sup>", "5 kg<sup>a</sup>"),
+            ("cm<sup>a</sup>", "mm<sup>a</sup>"),
+            ("5 cm<sup>a</sup>", "5<sup>a</sup>"),
+            ("4 cm<sup>a</sup> and 6 mm", "4 cm và 6 mm<sup>a</sup>"),
+            ("2<sup>−2</sup> cm", "2<sup>+2</sup> cm"),
+            ("2 cm<sup>2</sup>/s", "2 mm<sup>2</sup>/s"),
+            ("3 cm H<sub>2</sub>O", "3 cm H<sub>3</sub>O"),
+            ("4 <i>cm</i><sup>a</sup>", "4 <i>mm</i><sup>a</sup>"),
+            ("−5 cm<sup>a</sup>", "+5 cm<sup>a</sup>"),
+        ]:
+            with self.subTest(source=source, target=target), self.assertRaises(ValueError):
+                check_pair(source, target)
+        for source, target in [
+            ("Length 1.5 cm<sup>a</sup>", "Dài 1,5 cm<sup>a</sup>"),
+            ("Length 1.5 cm<sup>a</sup>/s", "Dài 1,5 cm<sup>a</sup>/s"),
+            ("Rate 3 cm<sup>−2</sup>/s", "Tốc độ 3 cm<sup>−2</sup>/s"),
+            ("Gauge 3 cm H<sub>2</sub>O", "Thước 3 cm H<sub>2</sub>O"),
+            ("Paper<sup>a</sup>", "Giấy<sup>a</sup>"),
+            ("Paper <i>5 cm</i><sup>a</sup>", "Giấy <i>5 cm</i><sup>a</sup>"),
+            ("<sup>a</sup> Paper", "<sup>a</sup> Giấy"),
+        ]:
+            with self.subTest(source=source, target=target):
+                check_pair(source, target)
+
+
     def test_markup_is_data_not_html(self):
         for text in ("<b>fold</b>", "<i>yellow<sup>a</sup></i>", "<i>x</i><i></i>",
                      "<sup>x</sub>", "<img src='x'>", "<script>x</script>", "<a href='x'>",
@@ -68,12 +102,12 @@ class InlinePDF(unittest.TestCase):
     signed = basic.TableProofTests.signed
     pin = basic.TableProofTests.pin
 
-    def setup(self, data=None, links=0, extra_check=False):
+    def setup(self, data=None, links=0, extra_check=False, quantities=False):
         from reportlab.pdfbase import pdfmetrics
         from reportlab.pdfbase.ttfonts import TTFont
         from reportlab.pdfgen.canvas import Canvas
 
-        basic.TableProofTests.setup_case(self, data or chart(), PARTS)
+        basic.TableProofTests.setup_case(self, data or chart(quantities), PARTS)
         (self.root / "font").write_bytes(NORMAL.read_bytes())
         (self.root / "italic").write_bytes(ITALIC.read_bytes())
         buf = BytesIO()
@@ -92,24 +126,31 @@ class InlinePDF(unittest.TestCase):
             c.drawString(x, -y, label)
 
         put(5, 40, "Paper", "ChartItalic")
-        put(38, 40, "chart")
+        put(38, 40, "chart" if not quantities else "chart −2 cm")
+        if quantities:
+            put(96, 37, "a", size=7)
+        bases = ("5 cm", "5 mg", "cm", "Z") if quantities else tuple("WXYZ")
         for r, label in enumerate(("Paper", "Red", "Blue", "Pink")):
             c.rect(0, -85 - 30*r, 50, 30)
             put(5, 73 + 30*r, label)
-            for col, letter in enumerate("WXYZEFGH", 1):
+            for col, letter in enumerate((*bases, *"EFGH"), 1):
                 c.rect(col*50, -85 - 30*r, 50, 30)
                 if not r:
                     put(5 + 50*col, 73, letter)
                     if col <= 4:
-                        put(14 + 50*col, 69, "abab"[col-1], size=7)
+                        put((34 if quantities else 14) + 50*col, 69, "abab"[col-1], size=7)
                 elif (r, col) not in ((1, 4), (3, 7)) or extra_check:
                     put(5 + 50*col, 73 + 30*r, "✓")
         put(5, 194, "a", size=7)
         put(12, 198, "Yellow;")
         put(52, 194, "b", size=7)
-        put(60, 198, "Blue. Fold")
-        put(110, 201, "2", size=7)
-        put(120, 198, "−2 cm")
+        if quantities:
+            put(60, 198, "Blue. −2 cm")
+            put(122, 194, "b", size=7)
+        else:
+            put(60, 198, "Blue. Fold")
+            put(110, 201, "2", size=7)
+            put(120, 198, "−2 cm")
         c.restoreState()
         for i in range(links):
             c.linkURL("https://example.invalid/", [60, 35+i*50, 75, 40+i*50])
@@ -178,6 +219,44 @@ class InlinePDF(unittest.TestCase):
             finally:
                 doc.close()
 
+    def test_measured_unit_and_note_in_each_pdf_or_explicit_hold(self):
+        import pypdfium2 as engine
+        from pypdfium2 import raw as k
+
+        self.setup(quantities=True)
+        self.run_case("valid", self.pin(self.signed()))
+        for mode in ("original", "reflow"):
+            doc = engine.PdfDocument(self.root / "valid" / f"table-{mode}.pdf")
+            try:
+                page = doc[0]
+                textpage = page.get_textpage()
+                objs = page.get_objects(filter=[k.FPDF_PAGEOBJ_TEXT], textpage=textpage)
+                labels = [obj.extract().strip() for obj in objs]
+                for label, marker in [("5 cm", "a"), ("5 mg", "b"), ("cm", "a")]:
+                    self.assertEqual(labels[labels.index(label)+1], marker)
+                self.assertTrue(any("−2 cm" in label for label in labels))
+            finally:
+                doc.close()
+        # Regression: the legacy geometry guard accepts the same-shape quantity
+        # changes because the combined text sees "cma", "mgb" or "cmb".
+        for where, before, after in [("cell", "5 cm", "5 mm"),
+                                      ("cell", "5 mg", "5 kg"),
+                                      ("cell", "cm", "mm"),
+                                      ("title", "−2 cm", "−2 mm"),
+                                      ("foot", "−2 cm<sup>b</sup>", "−2 mm<sup>b</sup>")]:
+            with self.subTest(where=where, before=before):
+                data = chart(quantities=True)
+                title, body, foot = data[0]["units"]
+                if where == "cell":
+                    col = {"5 cm": 1, "5 mg": 2, "cm": 3}[before]
+                    head = body["rows_vi"][0]
+                    head[col] = head[col].replace(before, after)
+                else:
+                    row = title if where == "title" else foot
+                    row["vi"] = row["vi"].replace(before, after)
+                self.setup(data, quantities=True)
+                self.assertIn("inline quantities", self.run_case("hold", expect=2))
+
     def test_missing_glyph_overflow_and_damaged_second_pdf_never_published(self):
         from reportlab.pdfgen.canvas import Canvas
 
@@ -201,7 +280,7 @@ class InlinePDF(unittest.TestCase):
             self.assertIn("overlapping", self.run_case("bad", args, 2))
 
         orig = Canvas.drawString
-        for fault in ("baseline", "substitute", "white"):
+        for fault in ("baseline", "substitute", "white", "clip"):
             def damaged(c, x, y, text):
                 if c._pagesize[0] == 595:
                     if fault == "baseline" and text == "a":
@@ -210,6 +289,14 @@ class InlinePDF(unittest.TestCase):
                         text = text.replace("✓", "X")
                     if fault == "white" and text == "✓":
                         c.setFillColorRGB(1, 1, 1)
+                    if fault == "clip" and text == "−2 cm":
+                        mask = c.beginPath()
+                        mask.moveTo(x+9, y-3)
+                        mask.lineTo(x+60, y-3)
+                        mask.lineTo(x+60, y+20)
+                        mask.lineTo(x+9, y+20)
+                        mask.close()
+                        c.clipPath(mask, stroke=0, fill=0)
                 orig(c, x, y, text)
             with self.subTest(fault=fault), patch.object(Canvas, "drawString", damaged):
-                self.assertIn("inline", self.run_case("bad", args, 2))
+                self.assertIn("clip" if fault == "clip" else "inline", self.run_case("bad", args, 2))
