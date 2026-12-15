@@ -211,3 +211,52 @@ class Checkpoint(unittest.TestCase):
         receipt.write_bytes(encode(dict(obj(receipt), draft=digest(draft.read_bytes()))))
         self.cli(*args[:-1], digest(receipt.read_bytes()), code=2)
         self.assertFalse(self.packet.exists())
+
+    def test_process_stop_after_link_recovers_only_our_staged_alias(self):
+        args = self.backup()
+        self.packet.unlink()
+        script = """
+import os, sys
+from unittest.mock import patch
+from booktranslate.__main__ import main
+link = os.link
+def interrupt(*args):
+    link(*args)
+    os._exit(91)
+with patch("booktranslate.checkpoint.os.link", side_effect=interrupt):
+    main(sys.argv[1:])
+"""
+        cmd = [sys.executable, "-B", "-S", "-c", script, *map(str, args)]
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 91, result.stderr)
+        self.assertEqual(self.packet.stat().st_nlink, 2)
+        self.cli("progress", self.path, code=2)  # read-only: never repairs links
+        self.cli(*args[:-1], "0" * 64, code=2)
+        self.assertEqual(self.packet.stat().st_nlink, 2)
+        self.packet.write_bytes(b"changed")
+        self.cli(*args, code=2)
+        self.assertEqual(self.packet.stat().st_nlink, 2)
+        self.packet.write_bytes(self.partial)
+        self.assertEqual(self.cli(*args)["status"], "unchanged")
+        self.assertEqual(self.packet.stat().st_nlink, 1)
+        self.assertEqual(self.packet.read_bytes(), self.partial)
+        self.assertEqual(self.cli("progress", self.path)["pending"], 3)
+        alias = self.root / "unrelated.json"
+        alias.hardlink_to(self.packet)
+        self.cli(*args, code=2)
+        self.assertTrue(alias.samefile(self.packet))
+
+    def test_bad_review_round_blocks_unchanged_packet_and_approval(self):
+        self.packet.write_bytes(self.original)
+        args = self.backup()
+        self.packet.unlink()
+        self.cli(*args)
+        marker = self.project / ".medloom-review-translations.json"
+        token = marker.read_bytes()
+        self.assertEqual(self.cli(*args)["status"], "unchanged")
+        self.assertEqual(marker.read_bytes(), token)
+        marker.write_bytes(b"broken")
+        self.cli(*args, code=2)
+        self.cli("check", self.path, "--out", self.root / "blocked", code=2)
+        self.assertEqual(self.packet.read_bytes(), self.original)
+        self.assertEqual(marker.read_bytes(), b"broken")
