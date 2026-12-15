@@ -79,6 +79,8 @@ Quy tắc tối thiểu: `{"traps":[{"hard_forbidden":["cụm thử bị chặn"
 - Mỗi đoạn và ô bảng so khớp biểu thức số, đơn vị, số lần xuất hiện và một số dấu so sánh. Đổi sai đơn vị không được tự quy đổi. Thứ tự thay đổi, cách viết mơ hồ hoặc đơn vị chưa biết có thể sinh cảnh báo. Đây là bộ phát hiện rủi ro hữu hạn, không chứng minh các lượng đã gắn đúng chủ thể. Phải kiểm tra chữ, phủ định, nhãn, ngữ cảnh, số liệu, tỷ lệ và định dạng bằng mắt.
 - Mọi lỗi phải sửa trước khi xuất. Người duyệt phải ghi chính xác ID của từng cảnh báo đã xét. Giữ nguyên manifest và tệp đang đối chiếu. Bất kỳ thay đổi nội dung có ảnh hưởng nào đều cần kiểm lại; đổi xuống dòng trong tệp nguồn, glossary, bản dịch hay học liệu có thể làm phê duyệt cũ mất hiệu lực.
 
+Khi so sánh đơn vị ghép trong bản dịch và trên hình, `cm∕s`, `cm⁄s`, `cm/s`, `cm PER s` và `cm TRÊN s` tương đương. Chỉ từ nối `per` và `trên` không phân biệt hoa thường; ký hiệu đơn vị vẫn phân biệt hoa thường. `6 cm∕s` không thể rút thành `6 cm`. Phép so sánh này không viết lại văn bản, không thay cho kiểm chứng hình và không đổi quy tắc trích dẫn học liệu.
+
 ### Giới hạn đứng ngay trước số
 
 Ví dụ, **not greater than 30 cm** nghĩa là **không lớn hơn 30 cm** (≤ 30 cm). Nếu chỉ ghi **lớn hơn 30 cm** hoặc **30 cm**, lệnh `check` báo `numeric_mismatch` và `release` từ chối xuất. Bảng sau nêu các cụm giới hạn trên và dưới mà hệ thống nhận diện; không phân biệt hoa/thường hay số khoảng trắng giữa các từ.

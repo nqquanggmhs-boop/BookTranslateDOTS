@@ -20,6 +20,8 @@
 
 ### Sửa lỗi
 
+- #55: Chặn mất hoặc đổi mẫu số của đơn vị ghép khi gặp `∕`, `PER` hoặc `TRÊN` trong bản dịch và khi đối chiếu đơn vị trên hình. Giữ nguyên ký hiệu đơn vị, chuỗi gốc và cách tính mã băm.
+
 - #49: [Rà soát số trích dẫn sau dấu chấm](docs/format.md#chỉ-số-trên-và-dưới-trong-bản-dịch) trong đoạn văn thay vì đọc nhầm thành số thập phân. Vẫn yêu cầu xác nhận từng cảnh báo và kiểm tra thuật ngữ ở ranh giới số. Không đổi định dạng v1.
 
 - #20, #26: Cho phép [trích hình](docs/source-crop.md) khi đã xác minh từng liên kết nằm ngoài vùng đo. Giữ chặn ghép toàn trang có liên kết; không đổi xuất v1.

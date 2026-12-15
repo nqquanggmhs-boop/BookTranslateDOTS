@@ -234,6 +234,8 @@ class VisualReview(unittest.TestCase):
             ("Temperature (°C)", "Nhiệt độ (°F)"),
             ("Temperature (° C)", "Nhiệt độ (° F)"),
             ("Volume (mL/kg)", "Thể tích (mL kg)"),
+            ("Speed (cm∕s)", "Tốc độ (cm s)"),
+            ("Speed (cm PER s)", "Tốc độ (cm)"),
             ("Area (cm²)", "Diện tích (cm)"),
         ]
         for uid in ("x", "t_rows-r1c2"):
@@ -266,6 +268,24 @@ class VisualReview(unittest.TestCase):
         self.save()
         self.assertEqual(self.submit(self.prepare("valid-units"))["status"],
                          "visual_evidence_recorded")
+
+    def test_equivalent_rate_labels_and_cells(self):
+        for uid, en, vi in [
+            ("x", "Speed (cm∕s)", "Tốc độ (cm/s)"),
+            ("key", "mL pEr min", "mL/phút"),
+            ("t_rows-r1c2", "Speed (cm⁄s)", "Tốc độ (cm TRÊN giây)"),
+        ]:
+            row = next(r for r in self.rows if r["id"] == uid)
+            row["text"], self.values[uid] = en, vi
+        self.save()
+        self.assertEqual(self.submit(self.prepare("valid-rates"))["status"],
+                         "visual_evidence_recorded")
+
+    def test_unit_connector_cannot_replace_visual_prose(self):
+        row = next(r for r in self.rows if r["id"] == "x")
+        row["text"], self.values["x"] = "Speed (cm/s)", "cm TRÊN s"
+        self.save()
+        self.rejects(self.prepare("missing-speed"), "missing visual text")
 
     def test_wrong_page_locators_are_rejected_before_review(self):
         for i, (uid, mode, target) in enumerate([

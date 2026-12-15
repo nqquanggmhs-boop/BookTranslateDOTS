@@ -737,6 +737,36 @@ class Workflow(unittest.TestCase):
         info = self.cli("release", self.path, "--review", self.approval, "--out", self.out)
         self.cli("verify", self.out, "--expected", info["receipt_sha256"])
 
+    def test_cli_requires_complete_rate_and_preserves_original_strings(self):
+        path = self.directory / "source.json"
+        source = obj(path)
+        en, vi = "Paper speed: 6 cm∕s.", "Tốc độ giấy: 6 cm TRÊN s."
+        source["chapters"][0]["segments"][2]["text"] = en
+        path.write_bytes(encode(source))
+        packet = load_project(self.path)
+        values = {u["uid"]: u["vi"] for u in obj(self.translations)["units"]}
+        values["a3"] = "Tốc độ giấy: 6 cm."
+        self.translations.write_bytes(encode(packet.packet(values)))
+        proof = self.temp / "proof"
+        self.cli("check", self.path, "--out", proof, code=1)
+        findings = obj(proof / "qa.json")["findings"]
+        self.assertEqual([f["id"] for f in findings if f["code"] == "numeric_mismatch"], ["a3"])
+        self.approval.write_bytes(encode(self.decide()))
+        self.assertIn("QA failed", self.cli("release", self.path, "--review", self.approval,
+                                            "--out", self.out, code=2))
+        self.assertFalse(self.out.exists())
+
+        values["a3"] = vi
+        self.translations.write_bytes(encode(packet.packet(values)))
+        self.cli("check", self.path, "--out", self.temp / "corrected")
+        self.approval.write_bytes(encode(self.decide()))
+        info = self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+        self.cli("verify", self.out, "--expected", info["receipt_sha256"])
+        row = obj(self.out / "book.json")["segments"][2]
+        self.assertEqual((row["id"], row["text"], row["vi"]), ("a3", en, vi))
+        self.assertEqual(row["source_sha256"], digest(en.encode()))
+        self.assertEqual(row["translation_sha256"], digest(vi.encode()))
+
     def test_pdf_marker_gate_rechecks_even_without_local_pdf(self):
         # Simulate the normalized output, not a claim that the PDF was OCR'd.
         src = self.temp / "paper.pdf"

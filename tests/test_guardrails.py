@@ -163,6 +163,22 @@ class NumberTests(unittest.TestCase):
                 self.assertIn(("error", "numeric_mismatch"),
                               pairs(check_text(source, target, self.rules)))
 
+    def test_rate_denominators_survive_pdf_aliases(self):
+        for join in ("/", "⁄", "∕", " PER ", " Per ", " TRÊN ", " tRêN "):
+            rate = f"6 cm{join}s"
+            with self.subTest(join=join):
+                for valid in ("6 cm/s", "6 cm trên giây"):
+                    self.assertEqual(check_text(rate, valid, self.rules), [])
+                    self.assertEqual(check_text(valid, rate, self.rules), [])
+                for wrong in ("6 cm", "6 cm/h", "6 cm/S", "6 cm s", "−6 cm/s"):
+                    self.assertIn(("error", "numeric_mismatch"), pairs(check_text(rate, wrong, self.rules)))
+                    self.assertIn(("error", "numeric_mismatch"), pairs(check_text(wrong, rate, self.rules)))
+        self.assertEqual(check_text("6 mL∕kg PER min", "6 mL/kg/phút", self.rules), [])
+        self.assertEqual(check_text("6 cm perimeter", "6 cm chu vi", self.rules), [])
+        for original, changed in [("6 mL∕kg PER min", "6 mL/phút"),
+                                  ("6 cm TRÊN s", "6 CM/s")]:
+            self.assertIn(("error", "numeric_mismatch"), pairs(check_text(original, changed, self.rules)))
+
     def test_comparison_words_keep_the_full_limit(self):
         # Expected mappings are deliberately independent of the implementation.
         for symbol, inverse, en, vi in [
