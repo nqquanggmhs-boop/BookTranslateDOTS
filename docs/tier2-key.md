@@ -8,6 +8,8 @@ mà không làm hỏng thông tin. Không dùng vì bộ dựng chưa hỗ trợ
 toàn trang. Công cụ không sửa ảnh, không đặt chữ đè lên hình, không nối tự
 động vào `proof_bundle`, không duyệt chuyên môn, không mở khóa phát hành.
 
+Nếu không có chỗ trống đã kiểm, **không bịa tọa độ**. Dùng [trang đối chiếu riêng](tier2-companion.md) và giữ nguyên PDF nguồn.
+
 ## Chuẩn bị ngoại tuyến
 
 1. Dùng [source_crop](source-crop.md) để lấy PNG RGB 300–600 DPI và biên nhận
