@@ -18,7 +18,7 @@ _SCALAR = rf"(?:[+−–—-]\s*)?{_NUMBER.pattern}"
 _LINK = rf"(?:{_JOIN.pattern}|(?<=\s)\d+\s*[/⁄∕]|[×x*]\s*10\s*\^)"
 _VALUE = rf"{_SCALAR}(?:\s*{_LINK}\s*{_SCALAR})?(?:\s*{_UNIT_NAME})?(?:\s*[%‰‱])?"
 _INDEX = re.compile(r"(?:[^\W\d_]\s*)?[\^_]\s*(?:[+−±∓-]\s*)?\d+")
-_RATE = rf"(?:\s*(?:/|per\b|trên\b)\s*{_UNIT_NAME})+"
+_RATE = rf"(?:\s*(?:[/⁄∕]|per\b|trên\b)\s*{_UNIT_NAME})+"
 _QUANTITY = re.compile(
     rf"(?P<limit>{_LIMIT}\s*)?"
     rf"{_VALUE}(?P<rate>{_RATE})?"
@@ -33,7 +33,7 @@ _QUANTITY = re.compile(
 _DECORATION = re.compile(INLINE.pattern + "|" + _SUPER.pattern)
 _CLUSTER = re.compile(r"[^\u0300-\u036f][\u0300-\u036f]+")
 _SCRIPT_MARKER = {"<sup>": "^", "<sub>": "_"}
-_CONTINUATION = re.compile(r"\s*(?:[/·⋅%‰^_]|[–—−±-]\s*\d|(?:to|đến)\s*\d)")
+_CONTINUATION = re.compile(r"\s*(?:[/⁄∕·⋅%‰^_]|[–—−±-]\s*\d|(?:to|đến)\s*\d)")
 _NUMBER_SUFFIX = re.compile(r"(?:[.,:/]\d|[%‰])")
 _EMPHASIS = re.compile(r"</?(?:em|strong|i|b)>", re.I | re.ASCII)
 # Combining Grapheme Joiner and the Unicode Variation_Selector property.
