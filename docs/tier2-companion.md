@@ -13,6 +13,28 @@ Chỉ chấp nhận Link đơn giản **ngoài hình và chú thích**. Công c�
 không đưa đích liên kết sang hai PDF mới, cũng không thẩm định độ an toàn
 của toàn bộ tài liệu.
 
+Ngoại lệ **chỉ dành cho PDF nguồn được giữ nguyên**: nếu mọi Link có tọa độ
+Y đảo đã xác nhận bằng cả pypdf và PDFium, đích nội bộ GoTo và appearance
+chỉ có Form rỗng, tạo đúng biên nhận từ lệnh riêng:
+
+```sh
+python -B -m booktranslate.source_reference_crop input.pdf \
+  --expected "$PDF_PIN" --page 1 --dpi 360 --bbox 10 10 250 130 --out crop
+```
+
+Thay trang và hộp bằng số đo thật. Dùng đúng PNG và biên nhận đã xuất. Thêm
+`--blank-reference-links` khi **dựng và phát lại** ở cả hai lệnh bên dưới.
+Lệnh mặc định không chấp nhận cấu trúc này. Biên nhận khóa số đối tượng,
+hệ tọa độ thô từ hai bộ đọc, hộp hợp bảo thủ và SHA của điểm ảnh khi bật/tắt
+annotation. Chỉ chấp nhận `/AP /N` với Form giải nén rỗng, `/BBox` đúng biên
+đã chuẩn hóa, tài nguyên rỗng và không có ma trận hay viền hiển thị. Vùng
+hình/chú thích phải cách mỗi Link hơn 2 pt về ít nhất một phía. Dừng nếu
+đích không phải tên GoTo có thật và duy nhất trong cây tên, hai bộ đọc
+không xác nhận cùng trang đích và kiểu hiển thị hợp lệ, có action khác, hoặc
+lệch điểm ảnh trong vùng đo. Chỉ kiểm tra metadata; không mở trang đích,
+không đưa tên đích, lệnh điều hướng hay liên kết sang hai PDF mới.
+Không lấy bước này làm bằng chứng toàn trang.
+
 Người kiểm nguồn đếm và đối chiếu nhãn theo thứ tự trong hình. Dùng hai tệp
 `scope.json` và `key.json` như hướng dẫn trên, với các khác biệt sau:
 
