@@ -124,13 +124,38 @@ class ActualPairs(unittest.TestCase):
         for mode in ("original", "reflow"):
             pdf = (folder/(mode + ".pdf")).read_bytes()
             self.assertEqual(receipt["scope"]["outputs"][mode], digest(pdf))
-        for name in (["original.pdf", "reflow.pdf", "composition-audit.json"] if kind == "table"
-                     else ["tier2-pages-audit.json"] if kind == "tier2" else ["summary.json"]):
+        files = {"table": ["original.pdf", "reflow.pdf", "composition-audit.json"],
+                 "tier2": ["tier2-pages-audit.json"], "hybrid": ["hybrid-pages-audit.json"],
+                 "vector": ["summary.json"]}
+        for name in files[kind]:
             file = pair/name
             old = file.read_bytes()
             file.write_bytes(old+b" ")
             invoke("held", *pins, code=2)
             file.write_bytes(old)
+        if kind == "hybrid":
+            audit = pair/"hybrid-pages-audit.json"
+            scope = receipt["scope"]
+            visuals = scope["hybrid_visuals"]
+            self.assertEqual(visuals["ordered_figures"], ["model", "plot"])
+            self.assertEqual(visuals["side_key_ids"], ["length", "line"])
+            for mode in ("original", "reflow"):
+                self.assertEqual(set(visuals["placements"][mode]["art"]), {"model", "plot"})
+                self.assertEqual(visuals["placements"][mode]["page"], 1)
+            self.assertEqual(scope["pages"][0]["printed"], 12)
+            self.assertEqual({i["id"] for i in scope["pages"][0]["items"]},
+                             {"model", "model-label-1", "model-label-2", "model-label-3",
+                              "read", "plot", "length", "line"})
+            # Forging a candidate's output hash cannot reuse existing reviews or mint new forms.
+            proof = pair/"reflow.pdf"
+            old, prior = proof.read_bytes(), audit.read_bytes()
+            proof.write_bytes((pair/"original.pdf").read_bytes())
+            forged = decode(prior)
+            forged["outputs"]["reflow.pdf"] = digest(proof.read_bytes())
+            save(audit, forged)
+            invoke("held", code=2)
+            proof.write_bytes(old)
+            audit.write_bytes(prior)
         if kind == "table":
             # Re-pinning a substituted PDF in its own audit cannot mint new forms.
             file, audit = pair/"original.pdf", pair/"composition-audit.json"
@@ -162,6 +187,16 @@ class ActualPairs(unittest.TestCase):
         pair = args.pop("out")
         self.check("tier2", pair, dict(args, batch=self.root/"batch.json",
                    source_layout=self.root/"layout.json"), dict(original=2, reflow=2), 5)
+
+    def test_hybrid_both_plates_and_full_bilingual_key(self):
+        from booktranslate.hybrid_pages import build
+        from tests.test_hybrid_pages import neutral
+
+        args = neutral(self.root)
+        build(**args)
+        pair = args.pop("out")
+        self.check("hybrid", pair, dict(args, batch=self.root/"batch.json",
+                   source_layout=self.root/"layout.json"), dict(original=1, reflow=1), 8)
 
     def test_vector_full_pair_and_pinned_summary(self):
         # Re-import the real synthetic source with a known printed locator.

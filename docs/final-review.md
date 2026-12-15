@@ -17,17 +17,24 @@ Không truyền đầu ra ghép theo đường kiểm vùng hoặc lấy bản n
   `tier2-pages-audit.json`. Kiểm cả hình nguyên vẹn lẫn từng dòng khóa.
 - `vector`: [nhãn vector](vector-proofs.md), trỏ tới **thư mục cha** chứa
   `summary.json` và `proofs/`. Mỗi hình cần bằng chứng vector trên PDF nguồn.
-- Với `tier2` và `vector`, thêm `--batch batch.json --source-layout layout.json`
+- `hybrid`: [hai hình trên cùng trang](hybrid-pages.md), dùng
+  `hybrid-pages-audit.json`. Giữ nguyên hai băm vùng Tier 2, băm bản kê,
+  băm chỉ mục Tier 1 và PDF gốc dùng chung. Cả hai phiếu gồm vị trí của hai
+  hình và khóa song ngữ trên từng PDF, cùng từng mã nhãn trên hình và trong khóa.
+- Với `tier2`, `vector` và `hybrid`, thêm `--batch batch.json --source-layout layout.json`
   trỏ đến đúng hai tệp GMHS **trước khi nhập**. Giữ `--layout plan.json`
   cho bản đo đã đối chiếu. Cần đủ số trang PDF và trang in nguyên dương,
   tăng theo thứ tự. Không suy số trang thiếu, không tự chuyển quy trình.
-  Trang ghép nhiều chế độ chưa hỗ trợ ở đây. Dừng nếu còn nhãn chưa xác minh.
+  Không ghép bảng xoay với hai hình theo đường `hybrid`. Dừng nếu còn
+  nhãn chưa xác minh hoặc không có chỗ an toàn cho khóa trên trang gốc.
 
 ## Hai người kiểm độc lập
 
 Ví dụ PowerShell cho bảng, dùng mảng `$src` trong hướng dẫn ghép trang.
-Dùng `python -B -m booktranslate.final_review tier2 --help` hoặc `vector --help`
-để xem đúng tập đối số cho hai trường hợp còn lại.
+Dùng `python -B -m booktranslate.final_review hybrid --help` (hoặc `tier2`,
+`vector`) để xem đúng tập đối số. Với `hybrid`, thêm
+`--batch batch.json --source-layout layout.json --proofs new-pair --out forms`
+vào đúng lệnh dựng, bỏ đối số `--out` cũ.
 
 ```powershell
 $pair = @('table') + $src + @('--scope','signed-composition-scope.json',

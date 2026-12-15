@@ -7,11 +7,11 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from . import page_compose, proof_bundle, tier2_pages
+from . import hybrid_pages, page_compose, proof_bundle, tier2_pages
 from .guardrails import INLINE, _numbers
 from .pipeline import assess
 from .proof_bundle import _pinned
-from .storage import decode, digest, encode, fields, publish, read, require, write_files
+from .storage import decode, digest, encode, fields, fingerprint, publish, read, require, write_files
 from .vector_labels import _symbol_evidence
 from .visual import _identity, _visual_units
 
@@ -106,16 +106,22 @@ def _table(args, target):
     return ["composition-audit.json"], base, source["source_pdf_page"], extra
 
 
-def _tier2(args, target):
-    receipt = tier2_pages.build(out=target, **{k: v for k, v in args.items()
-                                               if k not in {"batch", "source_layout"}})
-    require(receipt["status"] == "needs_combined_visual_review", "need a full-page Tier 2 pair")
-    # The full-page audit pins the baseline but does not duplicate its complete segment map.
+def _keyed(args, target, *, hybrid=False):
+    build = hybrid_pages.build if hybrid else tier2_pages.build
+    receipt = build(out=target, **{k: v for k, v in args.items()
+                                   if k not in {"batch", "source_layout"}})
+    require(receipt["status"] == "needs_combined_visual_review", "need a full-page keyed pair")
+    # Regenerate baseline evidence separately so the final coverage is not a claimed segment map.
     data = receipt["scope"]
     base = target.parent / "baseline"
+    witness = {}
+    if hybrid:
+        witness = dict(label_reviews=args["label_reviews"], label_pin=args["label_pin"],
+                       vector_source=args["source_pdf"],
+                       vector_pin=data["region"]["crop"]["source_pdf_sha256"])
     summary = proof_bundle.build(args["project"], args["layout"], {"normal": args["font"]},
-                                 base, args["coverage"], args["coverage_pin"])
-    require(encode(summary) == encode(data["base"]), "baseline changed during Tier 2 replay")
+                                 base, args["coverage"], args["coverage_pin"], **witness)
+    require(encode(summary) == encode(data["base"]), "baseline changed during keyed replay")
     region, placements = data["region"], data["placements"]
     extra = []
     for label in decode(read(args["key"]))["labels"]:
@@ -126,7 +132,17 @@ def _tier2(args, target):
                           warnings=[w for w in region["warnings"] if w["id"] == uid]))
     require([item["id"] for item in extra] == region["label_ids"], "changed key labels")
     audit = decode(read(base / "proofs/layout-audit.json"))
-    return ["tier2-pages-audit.json"], audit, region["crop"]["pdf_page"], extra
+    if hybrid:
+        require(data["purpose"] == "hybrid_full_page_preview" and
+                receipt["scope_sha256"] == fingerprint(data) and
+                encode(audit["segments"]) == encode(data["segments"]),
+                "changed hybrid scope or placement")
+    name = "hybrid-pages-audit.json" if hybrid else "tier2-pages-audit.json"
+    return [name], audit, region["crop"]["pdf_page"], extra
+
+
+def _hybrid(args, target):
+    return _keyed(args, target, hybrid=True)
 
 
 def _vector(args, target):
@@ -178,7 +194,7 @@ def _snapshot(paths):
     return {name: digest(read(path, _LIMIT)) for name, path in paths.items()}
 
 
-_PRODUCERS = {"table": _table, "tier2": _tier2, "vector": _vector}
+_PRODUCERS = {"table": _table, "tier2": _keyed, "vector": _vector, "hybrid": _hybrid}
 
 
 def _bind(producer, args, proofs, target):
@@ -218,6 +234,15 @@ def _bind(producer, args, proofs, target):
                  fingerprint=base["fingerprint"], warnings=run.report["findings"],
                  flagged=base["flagged"], pages=pages, page_counts=counts, outputs=outputs,
                  audits={name: expected[name] for name in audits})
+    if producer == "hybrid":
+        receipt = decode(read(target / audits[0]))
+        details = receipt["scope"]
+        # Expose the physical locator map to the two reviewers, not just a page total.
+        # The producer reads both output page matrices, embedded RGB and key text;
+        # the two actual delivered PDFs above have the same bytes as that replay.
+        scope["hybrid_visuals"] = dict(scope_sha256=receipt["scope_sha256"],
+            ordered_figures=details["order"], source_assets=details["assets"],
+            side_key_ids=details["region"]["label_ids"], placements=details["placements"])
     return scope, (inputs, initial), (actual, expected)
 
 
@@ -262,15 +287,17 @@ def main(argv=None):
         else:
             sub.add_argument("project", type=Path)
             paths += ["batch", "source_layout", "layout", "coverage", "font"]
-            if name == "tier2":
+            if name in ("tier2", "hybrid"):
                 paths += ["scope", "source_pdf", "review", "key"]
                 sub.add_argument("--review-pin", required=True)
                 sub.add_argument("--coverage-pin", required=True)
             else:
-                paths += ["label_reviews", "vector_source"]
+                paths += ["vector_source"]
                 optional = ["italic", "bold", "bold_italic"]
-                sub.add_argument("--label-pin", required=True)
                 sub.add_argument("--vector-pin", required=True)
+            if name in ("vector", "hybrid"):
+                paths += ["label_reviews"]
+                sub.add_argument("--label-pin", required=True)
         for key in paths + optional:
             sub.add_argument("--" + key.replace("_", "-"), type=Path, required=key in paths)
     args = vars(cli.parse_args(argv))
