@@ -130,8 +130,8 @@ def validate(run: Assessment, layout: dict) -> tuple[dict, dict]:
     return audit, plates
 
 
-def pinned_geometry(metadata, plan):
-    """Conservative subset of the legacy sidecar: never silently flatten rich labels."""
+def pinned_pages(metadata, plan):
+    """Lock page geometry for both the vector and reviewed raster paths."""
     require(isinstance(metadata, dict) and isinstance(metadata.get("pages"), list),
             "missing GMHS pages")
     for old, page in zip(metadata["pages"], plan["pages"], strict=True):
@@ -150,6 +150,11 @@ def pinned_geometry(metadata, plan):
                     (src["policy"] == dest["policy"] or
                      (src["policy"] is None and dest["policy"] != "tier1")),
                     "changed GMHS figure or policy")
+
+
+def pinned_geometry(metadata, plan):
+    """The vector renderer never flattens rich labels."""
+    pinned_pages(metadata, plan)
     for key in ("tier1_axis_candidates", "tier1_axis_vi"):
         require(isinstance(metadata.get(key), dict), "missing GMHS label data")
         for label in metadata[key].values():

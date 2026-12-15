@@ -73,9 +73,10 @@ def _compact(text):
     return "".join(unicodedata.normalize("NFC", text).split())
 
 
-def _page_text(rows, figures, mode):
+def _page_text(rows, figures, mode, raster=None):
     # Current renderer paints original text frames first, then on-plate
     # labels. Reflow paints each graphic's labels before its caption.
+    # Reviewed rasters already contain their labels; no second text layer.
     labels = defaultdict(list)
     for row in rows:
         if row["kind"] == "label":
@@ -90,7 +91,7 @@ def _page_text(rows, figures, mode):
             continue
         attached = labels[row["asset"]] if row["id"] in figures else []
         for child in attached:
-            if child["id"] in on_plate:
+            if child["id"] in on_plate and raster is None:
                 (result if mode == "reflow" else tail).append(child["translation"])
         result.append(row["translation"])
         if mode == "reflow":
@@ -99,7 +100,7 @@ def _page_text(rows, figures, mode):
     return _compact("".join(INLINE.sub("", t) for t in result + tail))
 
 
-def _check_placement(page, geometry, rows, mode):
+def _check_placement(page, geometry, rows, mode, num, reflow_slots):
     """Check actual plate matrices, not only image stream dimensions."""
     identity, stack, matrices = (1., 1., 0., 0.), [], []
     state = identity
@@ -126,13 +127,20 @@ def _check_placement(page, geometry, rows, mode):
             expected = (width, height, left, geometry["size"][1] - bottom)
         else:
             scale = min(1., 507 / width)
-            expected = (width * scale, height * scale, (595 - width * scale) / 2, y)
+            require(reflow_slots is not None and row["id"] in reflow_slots,
+                    "missing reflow plate slot")
+            slot_page, sx, sy, sw, sh = reflow_slots[row["id"]]
+            require(slot_page == num, "reflow plate page differs")
+            require((sw, sh, sx) == (width * scale, height * scale, (595 - width * scale) / 2),
+                    "reflow slot differs from measured layout")
+            expected = (sw, sh, sx, 842 - sy - sh)
             require(49.99 <= y and y + h <= 792.01, "plate outside reflow content")
         require(all(abs(a - b) < .01 for a, b in zip((w, h, x, y), expected)),
                 "actual plate geometry differs")
 
 
-def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict) -> dict:
+def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict, raster=None,
+              *, reflow_slots=None) -> dict:
     """Only open local renderer output; no arbitrary PDF inputs."""
     from PIL import Image
     from pypdf import PdfReader
@@ -147,6 +155,9 @@ def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict) -> di
         require(digest(raw) == audit[mode + "_sha256"], "PDF hash changed")
         doc = PdfReader(BytesIO(raw), strict=True)
         require(doc.metadata.subject == audit["fingerprint"], "PDF source fingerprint differs")
+        if raster is not None:
+            require(doc.metadata.get("/Keywords") == "medloom-mask-review-sha256:" + raster.pin,
+                    "wrong raster review pin in PDF")
         expected = len(pages) if mode == "original" else audit["reflow_page_count"]
         require(len(doc.pages) == expected, "actual PDF page count differs")
         linked = defaultdict(list)
@@ -168,10 +179,10 @@ def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict) -> di
             require(not page.rotation and abs(float(page.mediabox.width) - w) < .01
                     and abs(float(page.mediabox.height) - h) < .01, "wrong output page geometry")
             prefix = f"MEDLOOM/PROOF{key[1]}{num}" if mode == "reflow" else ""
-            require(_compact(page.extract_text()) == prefix + _page_text(group, figures, mode),
+            require(_compact(page.extract_text()) == prefix + _page_text(group, figures, mode, raster),
                     f"{mode} page {num}: extracted text/order differs; inspect page")
             expected_plates = [r for r in group if r["id"] in figures]
-            _check_placement(page, geometry, expected_plates, mode)
+            _check_placement(page, geometry, expected_plates, mode, num, reflow_slots)
             images = list(page.images)
             require(len(images) == len(expected_plates), f"{mode} page {num}: image count differs")
             for row, actual in zip(expected_plates, images, strict=True):
@@ -179,7 +190,9 @@ def _readback(root: Path, run, plan: dict, mask: dict | None, audit: dict) -> di
                 rendered = actual.image.convert("RGB")
                 with Image.open(BytesIO(run.source.assets[row["asset"]])) as src:
                     require(rendered.size == src.size, f"{uid}: plate dimensions changed")
-                    if figures[uid]["policy"] == "tier1":
+                    if raster is not None and figures[uid]["policy"] == "tier1":
+                        raster.verify(uid, src, rendered)
+                    elif figures[uid]["policy"] == "tier1":
                         require(mask is not None, f"{uid}: missing ink review")
                         actual_hash = digest(pack(">II", *rendered.size) + rendered.tobytes())
                         require(actual_hash == mask["figures"][uid]["cleaned_pixels_sha256"],
@@ -201,8 +214,11 @@ def _pinned(path, pin):
 
 
 def build(project, layout, fonts, out, scope, expected, masks=None,
-          editorial=None, editorial_pin=None, review=None, visual_pin=None):
+          editorial=None, editorial_pin=None, review=None, visual_pin=None,
+          label_reviews=None, label_pin=None):
     """Build an unsigned preview or regenerate both proofs before a sealed export."""
+    require((label_reviews is None) == (label_pin is None) and not (label_reviews and masks),
+            "pair --label-reviews and --label-pin instead of --mask-reviews")
     decision = (editorial, editorial_pin, review, visual_pin)
     signing = any(x is not None for x in decision)
     require(not signing or all(decision), "need both reviews and independent SHA values")
@@ -222,19 +238,29 @@ def build(project, layout, fonts, out, scope, expected, masks=None,
         require(author == _identity(form.get("prepared_by")), "source and layout preparers differ")
     with publish(out) as stage:
         proof = stage / "proofs"
-        audit = render(project, layout, fonts, proof, masks)
+        raster = None
+        reflow_slots = {}  # Ephemeral: no changes to the pinned audit or receipt formats.
+        if label_reviews is None:
+            audit = render(project, layout, fonts, proof, masks, reflow_slots=reflow_slots)
+        else:
+            from .mask_proofs import render_reviewed
+            audit, raster = render_reviewed(project, run, plan, digest(read(layout)), fonts,
+                                            proof, expected, author, label_reviews, label_pin,
+                                            reflow_slots=reflow_slots)
         require(digest(read(layout)) == audit["layout_sha256"]
                 and encode(plan) == encode(decode(read(layout))), "measured plan changed")
         mask = decode(read(proof / "mask-reviews.json")) if masks else None
         if mask:
             require(_identity(mask["prepared_by"]) == author,
                     "mask and layout preparers differ")
-        result = _readback(proof, run, plan, mask, audit)
+        result = _readback(proof, run, plan, mask, audit, raster, reflow_slots=reflow_slots)
         # Both reviewers sign the same reconciled scope and the actual proof bytes.
         # Only after checking the signed envelope may v1 consume its unchanged schema.
         binding = dict(coverage_sha256=expected, glossary_sha256=trusted["inventory"]["glossary_sha256"],
                        original_sha256=audit["original_sha256"], reflow_sha256=audit["reflow_sha256"],
                        audit_sha256=digest(read(proof / "layout-audit.json")))
+        if raster is not None:
+            binding["label_reviews_sha256"] = label_pin
         core_path = core_pin = None
         if signing:
             for signed in (book, form):
@@ -280,9 +306,9 @@ def main(argv=None):
     cli.add_argument("--out", type=Path, required=True)
     cli.add_argument("--census-only", action="store_true")
     for key in ("coverage", "font", "italic", "bold", "bold-italic", "mask-reviews",
-                "editorial", "review"):
+                "editorial", "review", "label-reviews"):
         cli.add_argument("--" + key, type=Path)
-    for key in ("expected", "editorial-pin", "visual-pin"):
+    for key in ("expected", "editorial-pin", "visual-pin", "label-pin"):
         cli.add_argument("--" + key)
     args = cli.parse_args(argv)
     try:
@@ -291,7 +317,8 @@ def main(argv=None):
         if args.census_only:
             require(not any(fonts.values()) and not any((args.coverage, args.expected,
                     args.mask_reviews, args.editorial, args.editorial_pin, args.review,
-                    args.visual_pin)), "census only accepts project, layout and out")
+                    args.visual_pin, args.label_reviews, args.label_pin)),
+                    "census only accepts project, layout and out")
             inventory = coverage(assess(args.project), args.project, decode(read(args.layout)))
             snapshot = dict(inventory=inventory, prepared_by="", reviewer="",
                             checked_against_source=False, checked_glossary=False)
@@ -303,7 +330,8 @@ def main(argv=None):
                     "need font and independently reconciled coverage with SHA")
             result = build(args.project, args.layout, {k: v for k, v in fonts.items() if v}, args.out,
                            args.coverage, args.expected, args.mask_reviews,
-                           args.editorial, args.editorial_pin, args.review, args.visual_pin)
+                           args.editorial, args.editorial_pin, args.review, args.visual_pin,
+                           args.label_reviews, args.label_pin)
     except (ValueError, ImportError, OSError, OverflowError, RecursionError, TypeError, KeyError) as exc:
         detail = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
         print("proof_bundle: held: " + detail, file=sys.stderr)
