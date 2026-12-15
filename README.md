@@ -1,4 +1,8 @@
-# BookTranslateDOTS
+# MedLoom
+
+**MedLoom** là bộ công cụ dịch sách và biên soạn học liệu y khoa Anh–Việt. Mỗi câu trắc nghiệm, thẻ ôn tập hoặc thẻ điền khuyết đều gắn với đoạn sách dùng để biên soạn, để người duyệt đối chiếu bản dịch và học liệu cùng lúc.
+
+Tên dự án là **MedLoom**. Địa chỉ [BookTranslateDOTS](https://github.com/nqquanggmhs-boop/BookTranslateDOTS) và lệnh `python -m booktranslate` giữ nguyên.
 
 **Một bản dịch, hai đầu ra:** bản đọc HTML ngoại tuyến và học liệu có thể truy ngược tới từng đoạn. Công cụ nhận Markdown chia trang hoặc manifest hình của Luka-Loop, lô JSON của GMHS, hoặc một khoảng trang PDF có lớp chữ. Mọi đầu vào đi qua cùng một quy trình kiểm tra và duyệt.
 
