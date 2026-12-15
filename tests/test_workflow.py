@@ -313,6 +313,11 @@ class Workflow(unittest.TestCase):
             ("tối đa 30 cm", "30 cm"), ("TỐI\u00a0THIỂU 30 cm", "30 cm"),
             ("không ít hơn 30 cm", "ít hơn 30 cm"), ("không quá 30 cm", "30 cm"),
             ("no less than 30 cm", "less than 30 cm"), ("at most 30 cm", "30 cm"),
+            ("NO\u00a0GREATER THAN 30 cm", "GREATER THAN 30 cm"),
+            ("not higher than −30 cm", "higher than −30 cm"),
+            ("không nhỏ hơn +30 cm", "nhỏ hơn +30 cm"),
+            ("KHÔNG  CAO\nHƠN 30 cm", "CAO\nHƠN 30 cm"),
+            ("không lớn hơn – 30 cm", "lớn hơn – 30 cm"),
             ("khoảng 30 cm", "30 cm"), ("approximately 30 cm", "30 cm"),
             ("= 30 cm", "30 cm"), ("~30 cm", "30 cm"), ("up to 30 cm", "30 cm"),
             ("≤30 cm", "30 cm"), (">= 30 cm", "30 cm"), ("≈30 cm", "30 cm"),
@@ -343,6 +348,8 @@ class Workflow(unittest.TestCase):
         for en, vi, cut in [
             ("20 to 30 cm", "20 đến 30 cm", "30 cm"),
             ("at most 30 cm", "tối đa 30 cm", "30 cm"),
+            ("not greater than 30 cm", "không lớn hơn 30 cm", "lớn hơn 30 cm"),
+            ("no lower than 30 cm", "không thấp hơn 30 cm", "thấp hơn 30 cm"),
             ("10 cm per hour", "10 cm trên giờ", "10 cm"),
         ]:
             row["text"] = f"Length: {en}."
@@ -362,6 +369,33 @@ class Workflow(unittest.TestCase):
                                 assess(self.path)
                         else:
                             self.assertFalse(assess(self.path).blocked)
+
+    def test_cli_blocks_dropped_or_inverted_limit_even_with_a_decision(self):
+        path = self.directory / "source.json"
+        source = obj(path)
+        rows = {s["id"]: s for s in source["chapters"][0]["segments"]}
+        rows["a3"]["text"] = "Length not greater than 30 cm."
+        rows["a8"]["text"] = "Up to 30 cm"
+        path.write_bytes(encode(source))
+        values = {u["uid"]: u["vi"] for u in obj(self.translations)["units"]}
+        values.update(a3="Chiều dài lớn hơn 30 cm.", a8="30 cm")
+        self.translations.write_bytes(encode(load_project(self.path).packet(values)))
+        proof = self.temp / "proof"
+        self.cli("check", self.path, "--out", proof, code=1)
+        findings = obj(proof / "qa.json")["findings"]
+        self.assertEqual([f["id"] for f in findings if f["code"] == "numeric_mismatch"],
+                         ["a3", "a8"])
+        self.approval.write_bytes(encode(self.decide()))
+        self.assertIn("QA failed", self.cli("release", self.path, "--review", self.approval,
+                                            "--out", self.out, code=2))
+        self.assertFalse(self.out.exists())
+
+        values.update(a3="Chiều dài không lớn hơn 30 cm.", a8="Tối đa 30 cm")
+        self.translations.write_bytes(encode(load_project(self.path).packet(values)))
+        self.cli("check", self.path, "--out", self.temp / "corrected")
+        self.approval.write_bytes(encode(self.decide()))
+        info = self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+        self.cli("verify", self.out, "--expected", info["receipt_sha256"])
 
     def test_cli_init_luka_and_full_manifest_digest(self):
         md = self.temp / "chapter.md"

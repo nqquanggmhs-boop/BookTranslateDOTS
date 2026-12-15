@@ -163,6 +163,46 @@ class NumberTests(unittest.TestCase):
                 self.assertIn(("error", "numeric_mismatch"),
                               pairs(check_text(source, target, self.rules)))
 
+    def test_comparison_words_keep_the_full_limit(self):
+        # Expected mappings are deliberately independent of the implementation.
+        for symbol, inverse, en, vi in [
+            ("≤", ">", "up to", "tối đa"),
+            ("≤", ">", "no greater than", "không lớn hơn"),
+            ("≤", ">", "not greater than", "không lớn hơn"),
+            ("≤", ">", "no higher than", "không cao hơn"),
+            ("≤", ">", "not higher than", "không cao hơn"),
+            ("≥", "<", "no lower than", "không thấp hơn"),
+            ("≥", "<", "not lower than", "không thấp hơn"),
+            ("≥", "<", "no fewer than", "không ít hơn"),
+            ("≥", "<", "not fewer than", "không ít hơn"),
+            ("≥", "<", "no smaller than", "không nhỏ hơn"),
+            ("≥", "<", "not smaller than", "không nhỏ hơn"),
+            ("≤", ">", "not more than", "không nhiều hơn"),
+            (">", "≤", "higher than", "cao hơn"),
+            ("<", "≥", "lower than", "thấp hơn"),
+            ("<", "≥", "smaller than", "nhỏ hơn"),
+        ]:
+            with self.subTest(en=en, vi=vi):
+                source = f"Length {en} 30 cm."
+                for valid in (f"{symbol}30 cm.", f"Chiều dài {vi} 30 cm."):
+                    self.assertEqual(check_text(source, valid, self.rules), [])
+                for invalid in (f"{inverse}30 cm.", "30 cm."):
+                    self.assertIn(("error", "numeric_mismatch"),
+                                  pairs(check_text(source, invalid, self.rules)))
+
+    def test_comparison_boundaries_spacing_and_sign(self):
+        for source, target in [
+            ("NOT\u00a0GREATER  THAN −30 cm", "KHÔNG LỚN\nHƠN -30 cm"),
+            ("No fewer than +30 cm", "≥ +30 cm"),
+            ("Up to − 30 cm", "tối đa – 30 cm"),
+            ("Move up to the desk 30 cm away.", "Bàn cách 30 cm."),
+            ("Setup to 30 cm.", "Thiết lập 30 cm."),
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(check_text(source, target, self.rules), [])
+        self.assertIn(("error", "numeric_mismatch"),
+                      pairs(check_text("UP TO −30 cm", "tối đa 30 cm", self.rules)))
+
     def test_order_change_requires_review(self):
         self.assertEqual(pairs(check_text("2 mg and 4 mL", "4 mL và 2 mg", self.rules)),
                          [("warning", "number_order")])

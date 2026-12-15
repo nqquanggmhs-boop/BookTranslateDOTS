@@ -153,14 +153,24 @@ _SUPER = re.compile(r"[⁻⁺⁰¹²³⁴⁵⁶⁷⁸⁹]+")
 _RANGE = re.compile(r"(?:-|–|—|to|đến)\s*([+-]?)")
 # Only explicit comparisons next to a numeral; not a semantic translation checker.
 _COMPARISONS = {
-    ">=": "at least|no less than|not less than|ít nhất|tối thiểu|không dưới|không ít hơn",
-    "<=": "at most|no more than|not more than|tối đa|nhiều nhất|không quá|không vượt quá",
-    ">": "greater than|more than|lớn hơn|nhiều hơn|cao hơn|trên",
-    "<": "less than|fewer than|ít hơn|nhỏ hơn|thấp hơn|dưới",
-    "~": "approximately|about|xấp xỉ|khoảng",
+    ">=": ("at least", "no less than", "not less than", "no fewer than", "not fewer than",
+           "no lower than", "not lower than", "no smaller than", "not smaller than",
+           "ít nhất", "tối thiểu", "không dưới", "không ít hơn", "không thấp hơn", "không nhỏ hơn"),
+    "<=": ("at most", "up to", "no more than", "not more than", "no greater than",
+           "not greater than", "no higher than", "not higher than", "tối đa", "nhiều nhất",
+           "không quá", "không vượt quá", "không lớn hơn", "không cao hơn", "không nhiều hơn"),
+    ">": ("greater than", "more than", "higher than", "lớn hơn", "nhiều hơn", "cao hơn", "trên"),
+    "<": ("less than", "fewer than", "lower than", "smaller than", "ít hơn", "nhỏ hơn",
+          "thấp hơn", "dưới"),
+    "~": ("approximately", "about", "xấp xỉ", "khoảng"),
 }
-_WORDS = {word: op for op, words in _COMPARISONS.items() for word in words.split("|")}
-_PREFIX = re.compile(r"(<=|>=|!=|[<>~±=]|(?<!\w)(?:" + "|".join(_WORDS) + r"))?\s*([+-])?$")
+_WORDS = {word: op for op, words in _COMPARISONS.items() for word in words}
+# Match the complete qualifier (including negation) in both QA and study quotes.
+# The latter use the original text and offsets, not QA's normalized whitespace.
+_LIMIT_WORDS = "|".join(re.escape(w).replace(r"\ ", r"\s+")
+                        for w in sorted(_WORDS, key=len, reverse=True))
+_LIMIT = rf"(?:[<>!]=|[<>=≤≥≠≈~±]|(?<!\w)(?:{_LIMIT_WORDS}))"
+_PREFIX = re.compile(rf"({_LIMIT})?\s*([+-])?$")
 _PRE_UNIT = re.compile(r"(?<!\w)(?:" + _NAMES + r")\s*[:=]?\s*$")
 _PLAIN = re.compile(r"\s*(?!(?:and|or|to|và|đến|hoặc|x)\b)[^\W\d_]", re.IGNORECASE)
 
