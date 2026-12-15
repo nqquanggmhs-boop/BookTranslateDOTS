@@ -60,7 +60,7 @@ class VisualReview(unittest.TestCase):
                       original_sha256=digest(self.v2.read_bytes()), reflow_sha256=digest(self.v1.read_bytes()),
                       figures={"fig": proof}, flagged=["fig"],
                       source_pages=[dict(chapter="paper", page=n) for n in (3, 4)],
-                      segments={r["id"]: dict(original=[r["page"] - 2], reflow=[r["page"]])
+                      segments={r["id"]: dict(original=[r["page"] - 2], reflow=[r["page"] - 2])
                                 for r in self.rows})
         self.audit.write_bytes(encode(report))
         return report
@@ -227,3 +227,67 @@ class VisualReview(unittest.TestCase):
         graphic["labels"] = ["x"]
         with self.assertRaisesRegex(ValueError, "legacy label"):
             _legacy(sidecar, report["figures"], self.form["inventory"])
+
+    def test_standalone_temperature_and_compound_units_on_visuals(self):
+        pairs = [
+            ("Temperature (°C)", "Nhiệt độ (°F)"),
+            ("Temperature (° C)", "Nhiệt độ (° F)"),
+            ("Volume (mL/kg)", "Thể tích (mL kg)"),
+            ("Area (cm²)", "Diện tích (cm)"),
+        ]
+        for uid in ("x", "t_rows-r1c2"):
+            for i, (en, vi) in enumerate(pairs):
+                with self.subTest(uid=uid, en=en, vi=vi):
+                    row = next(r for r in self.rows if r["id"] == uid)
+                    old = row["text"], self.values[uid]
+                    row["text"], self.values[uid] = en, vi
+                    self.save()
+                    try:
+                        if assess(self.project).blocked:
+                            # Existing text QA may already recognize a power as numeric.
+                            with self.assertRaisesRegex(ValueError, "text QA"):
+                                visual(*self.args, self.dest, self.audit)
+                            self.assertFalse(self.dest.exists())
+                        else:
+                            self.rejects(self.prepare(f"unit-{uid}-{i}"), "unit symbols")
+                    finally:
+                        row["text"], self.values[uid] = old
+                        self.save()
+
+    def test_correct_unit_typesetting_and_explicit_aliases(self):
+        for uid, en, vi in [
+            ("x", "Temperature (°C)", "Nhiệt độ (° C)"),
+            ("key", "Area (cm²)", "Diện tích (cm^2)"),
+            ("t_rows-r1c2", "Volume (mL per kg)", "Thể tích (mL / kg)"),
+        ]:
+            row = next(r for r in self.rows if r["id"] == uid)
+            row["text"], self.values[uid] = en, vi
+        self.save()
+        self.assertEqual(self.submit(self.prepare("valid-units"))["status"],
+                         "visual_evidence_recorded")
+
+    def test_wrong_page_locators_are_rejected_before_review(self):
+        for i, (uid, mode, target) in enumerate([
+            ("x", "original", [999]), ("x", "original", [1]), ("fig", "original", [2, 2]),
+            ("h1", "original", [2]), ("x", "reflow", [2, 2]), ("x", "reflow", [2, 1]),
+            ("x", "reflow", [1]), ("x", "reflow", [999]),
+        ]):
+            with self.subTest(uid=uid, mode=mode, target=target):
+                report = self.report()
+                report["segments"][uid][mode] = target
+                self.audit.write_bytes(encode(report))
+                target_dir = self.root / f"pages-{i}"
+                with self.assertRaisesRegex(ValueError, "output page|source page|on-plate"):
+                    visual(*self.args, target_dir, self.audit)
+                self.assertFalse(target_dir.exists())
+
+    def test_reflow_page_count_is_bound_when_present(self):
+        report = self.report()
+        report["reflow_page_count"] = 3
+        self.audit.write_bytes(encode(report))
+        with self.assertRaisesRegex(ValueError, "reflow output page count"):
+            visual(*self.args, self.dest, self.audit)
+        self.assertFalse(self.dest.exists())
+        report["reflow_page_count"] = 2
+        self.audit.write_bytes(encode(report))
+        self.assertEqual(visual(*self.args, self.dest, self.audit)["status"], "needs_visual_review")

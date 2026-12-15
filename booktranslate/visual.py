@@ -6,10 +6,11 @@ from pathlib import Path
 import re
 import unicodedata
 
-from .guardrails import INLINE, _ALIASES, _UNITS
+from .guardrails import INLINE, _NAMES, _SUPER, _UNITS, _unit
 from .pipeline import assess
 from .storage import decode, digest, encode, fields, identifier, plain, publish, read, require, write_files
 
+_UNIT_START = re.compile(r"(?<!\w)(?:" + _NAMES + r")(?!\w)|[%‰‱°]")
 _EXCEPTIONS = ("inseparable_photo", "chemical_structure", "overlapping_graph")
 _LOCATORS = ("chapter", "page", "kind", "asset", "asset_sha256", "bbox", "bbox_space",
              "table", "row", "col", "text", "translation", "source_sha256", "translation_sha256")
@@ -54,8 +55,9 @@ def _audit(path: Path, run, form: dict) -> dict:
     data = read(path)
     audit = decode(data)
     fields(audit, "schema fingerprint reflow_sha256 original_sha256 segments figures flagged source_pages",
-           "layout_sha256 fonts review_required")
+           "layout_sha256 fonts review_required reflow_page_count")
     sources = dict.fromkeys((r["chapter"], r["page"]) for r in run.segments)
+    page_index = {key: n for n, key in enumerate(sources, 1)}
     require(encode(audit["source_pages"]) == encode([dict(chapter=c, page=p) for c, p in sources]),
             "layout source pages differ")
     for key in ("schema", "fingerprint", "reflow_sha256", "original_sha256"):
@@ -63,13 +65,32 @@ def _audit(path: Path, run, form: dict) -> dict:
     ids = {r["id"] for r in run.segments}
     require(isinstance(audit["segments"], dict) and audit["segments"].keys() == ids,
             "layout needs every source segment")
-    for uid, where in audit["segments"].items():
+    reflow_pages = set()
+    for row in run.segments:
+        uid = row["id"]
+        where = audit["segments"][uid]
         fields(where, "reflow original")
         for pages in where.values():
-            require(isinstance(pages, list) and pages and all(type(n) is int and n > 0 for n in pages),
-                    f"{uid}: missing output page")
+            require(isinstance(pages, list) and pages and all(type(n) is int and n > 0 for n in pages)
+                    and pages == sorted(set(pages)), f"{uid}: invalid output page order")
+        require(where["original"] == [page_index[row["chapter"], row["page"]]],
+                f"{uid}: original output page differs from source page")
+        reflow_pages.update(where["reflow"])
         if uid in form["inventory"]:
             form["inventory"][uid]["output_pages"] = where
+    require(len(reflow_pages) == max(reflow_pages), "output page numbering has reflow gaps")
+    if "reflow_page_count" in audit:
+        n = audit["reflow_page_count"]
+        require(type(n) is int and n == len(reflow_pages), "reflow output page count differs")
+    if isinstance(audit["figures"], dict):
+        for uid, item in audit["figures"].items():
+            if not isinstance(item, dict) or item.get("policy") != "tier1":
+                continue
+            labels = item.get("labels")
+            require(uid in ids and isinstance(labels, dict), "unknown on-plate figure")
+            for label in labels:
+                require(label in ids and audit["segments"][uid] == audit["segments"][label],
+                        f"{label}: on-plate label must share the figure's output page")
     require(isinstance(audit["flagged"], list) and all(
         identifier(uid) in ids for uid in audit["flagged"]), "unknown flagged segment")
     form.update(audit_sha256=digest(data), flagged=audit["flagged"], checked_flags=[])
@@ -102,6 +123,24 @@ def _identity(name: str) -> str:
     return key
 
 
+def _visual_units(text: str) -> tuple[list[str], str]:
+    """Use the numeric guard's unit grammar even when there is no number."""
+    text = INLINE.sub("", text).replace("µ", "μ").replace("−", "-").replace("⁄", "/")
+    text = re.sub(r"^A (?=[a-z])", "", text)  # not Amperes in "A paper model"
+    text = _SUPER.sub(lambda m: "^" + unicodedata.normalize("NFKC", m[0]), text)
+    text = re.sub(r"°\s+([CF])\b", r"°\1", text)
+    symbols, remainder, start = [], [], 0
+    while match := _UNIT_START.search(text, start):
+        symbol, end, _ = _unit(text, match.start())
+        if end <= match.start():
+            # A bare degree symbol is legal without a temperature scale.
+            symbol, end = match[0], match.end()
+        symbols.append(symbol)
+        remainder.append(text[start:match.start()])
+        start = end
+    return symbols, " ".join([*remainder, text[start:]])
+
+
 def _retention(row: dict, key: str) -> None:
     """Conservative screen for copied words and stand-alone chart units."""
     def tokens(value):
@@ -112,16 +151,12 @@ def _retention(row: dict, key: str) -> None:
     en, vi = tokens(row["text"]), tokens(row["translation"])
     units = _UNITS | {"%", "‰", "‱", "°"}
 
-    def symbols(values):
-        return [_ALIASES.get(s, s) for s in values if s in units]
-
-    require(symbols(en) == symbols(vi), f"{key}: preserve visual unit symbols")
+    before, before_rest = _visual_units(row["text"])
+    after, after_rest = _visual_units(row["translation"])
+    require(before == after, f"{key}: preserve visual unit symbols")
     if row["kind"] == "label":
-        def marks(value):
-            text = INLINE.sub("", value).replace("−", "-").replace("⁄", "/")
-            return re.findall(r"[/±∓⁺⁻₊₋×÷]|(?<!\w)[+-](?!\w)", text)
-
-        require(marks(row["text"]) == marks(row["translation"]), f"{key}: changed visual marks")
+        mark = re.compile(r"[/±∓×÷]|(?<!\w)[+-](?!\w)")
+        require(mark.findall(before_rest) == mark.findall(after_rest), f"{key}: changed visual marks")
     # Scientific abbreviations and symbols can be retained. This heuristic cannot
     # prove language, detect omitted OCR, or establish the meaning of a term.
     words = {s.casefold() for s in en if len(s) > 1 and s.isascii()
