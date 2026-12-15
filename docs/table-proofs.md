@@ -67,16 +67,17 @@ python -m booktranslate.table_proofs @src --review reviewed.json --expected $pin
   vùng, góc, số dòng và cỡ chữ. Trạng thái luôn **needs_visual_review**.
 
 Mở cả hai PDF, so ảnh hiển thị và văn bản với nguồn. Bộ đọc lại kiểm số trang,
-kích thước, nét khung, chữ và phép biến đổi, không thể xác nhận chữ đẹp, nghĩa,
-sự đúng đắn của số đo hay độ chính xác lâm sàng. Phông, nét, màu do bộ dựng chọn.
+kích thước, nét khung cắt gọn trong từng ô, chữ và phép biến đổi; không thể xác
+nhận chữ đẹp, nghĩa, số đo hay độ chính xác lâm sàng. Phông, nét, màu do bộ dựng chọn.
 
 **Nếu bị chặn**: không xóa cờ xoay, gộp ô, tô màu hoặc dấu để đi vòng. Sửa
 nguồn đo hoặc bản dịch có căn cứ, đo lại và xin phiếu mới với thư mục đích mới.
-Định dạng nội dòng, chữ phải sang trái, khoảng trắng phức tạp, thiếu glyph,
-tràn khi giảm đến 7 pt, bảng tiếp trang, tô màu hay ảnh cần xử lý riêng; không
-chấp nhận PDF thiếu phần. Lệnh không tự cấp chứng nhận, xuất bản hay cập nhật
+Ô trống độc lập chưa hỗ trợ, khác ô bị ô gộp che. Định dạng nội dòng, chữ
+phải sang trái, khoảng trắng phức tạp, thiếu glyph, tràn khi giảm đến 7 pt, bảng
+tiếp trang, tô màu hay ảnh cần xử lý riêng; không chấp nhận PDF thiếu phần. Lệnh không tự cấp chứng nhận, xuất bản hay cập nhật
 trạng thái toàn sách. Không đưa dữ liệu thật, phông và bản dựng vào Git.
 
 Kiểm mẫu giấy trung tính: `python -B -m unittest tests.test_table_proofs -v`.
-Ba phép thử dựng PDF cần ReportLab, pypdf và DejaVu Serif tại đường dẫn Linux
-trong tệp thử; chế độ `-S` chỉ kiểm các cổng không phụ thuộc thư viện ngoài.
+Các phép thử dựng PDF cần ReportLab, pypdf và DejaVu Serif tại đường dẫn
+Linux trong tệp thử. Kiểm tra điểm ảnh sát biên cần thêm Poppler và Pillow;
+chế độ `-S` chỉ kiểm các cổng không phụ thuộc thư viện ngoài.

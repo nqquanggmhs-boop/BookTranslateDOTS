@@ -124,28 +124,34 @@ def _readback(data, size, pin, strokes, lines):
 
     page.extract_text(visitor_text=check)
     require(next(expected, None) is None, "missing table content")
-    # Our writer emits a single affine matrix inside each q/Q pair.
+    # Just one local model matrix per q/Q pair. Each outline must be
+    # stroked *inside* its exact cell clip: PDF strokes are centered on re.
     observed = []
     current = None
-    pending = False
-    for args, op in page.get_contents().operations:
-        if pending:
-            require(op == b"S", "unstroked cell")
-            pending = False
+    clip = None
+    ops = page.get_contents().operations
+    for i, (args, op) in enumerate(ops):
         if op == b"q":
             require(current is None, "unexpected nesting")
             current = []
         elif op == b"Q":
-            require(current, "missing placement")
+            require(current and clip is None, "invalid clipped placement")
             current = None
         elif op == b"cm" and current is not None:
             require(not current, "unexpected transform")
             current = args
         elif op == b"re":
             require(current, "missing cell matrix")
-            observed.append([*current, *args])
-            pending = True
-    require(not pending and current is None and len(strokes) == len(observed) and
+            tail = [next_op for _, next_op in ops[i+1:i+3]]
+            if tail == [b"W*", b"n"]:
+                require(clip is None, "overlapping clip operators")
+                clip = args
+            else:
+                require(tail[:1] == [b"S"], "unstroked cell")
+                require(clip is not None and _near(clip, args), "unclipped cell")
+                clip = None
+                observed.append([*current, *args])
+    require(current is None and len(strokes) == len(observed) and
             all(_near(a, b) for a, b in zip(observed, strokes)), "wrong merged cell outlines")
 
 
@@ -168,6 +174,9 @@ def _render(table, rows, mode, names, pin):
         canvas.saveState()
         canvas.transform(*matrix)
         if row["role"] == "cell":
+            interior = canvas.beginPath()
+            interior.rect(0, 0, w, h)
+            canvas.clipPath(interior, stroke=0, fill=0)
             canvas.setLineWidth(.5)
             canvas.setStrokeColorRGB(.35, .48, .50)
             canvas.rect(0, 0, w, h)

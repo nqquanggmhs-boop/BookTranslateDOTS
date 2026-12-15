@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import find_spec
 from io import BytesIO, StringIO
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -134,10 +135,11 @@ class TableProofTests(unittest.TestCase):
                     for item in [*self.geometry["cells"], *self.geometry["parts"].values()]:
                         self.assertEqual(text.count(item["translation"]), 1)
                     rects = []
-                    for args, op in page.get_contents().operations:
+                    ops = page.get_contents().operations
+                    for i, (args, op) in enumerate(ops[:-1]):
                         if op == b"cm":
                             matrix = args
-                        elif op == b"re":
+                        elif op == b"re" and ops[i+1][1] == b"S":
                             rects.append((matrix, args))
                     self.assertEqual(len(rects), 7)
                     if mode == "original":
@@ -148,13 +150,14 @@ class TableProofTests(unittest.TestCase):
                         self.assertAlmostEqual(rects[1][1][2] / rects[0][1][2], 230/70, 5)
 
     @PDF
-    def test_readback_blocks_dropped_sign_or_border_in_second_pdf(self):
+    def test_readback_blocks_dropped_sign_border_or_clip_in_second_pdf(self):
         from reportlab.pdfgen.canvas import Canvas
 
         self.setup_case()
         args = self.pin(self.signed())
         draw = Canvas.drawString
         rect = Canvas.rect
+        clip = Canvas.clipPath
 
         def lose_sign(canvas, x, y, text):
             draw(canvas, x, y, text.replace("−", "") if canvas._pagesize[0] == 595 else text)
@@ -162,10 +165,40 @@ class TableProofTests(unittest.TestCase):
         def lose_border(canvas, x, y, w, h):
             rect(canvas, x, y, w, h, stroke=int(canvas._pagesize[0] != 595))
 
+        def lose_clip(canvas, path, **options):
+            if canvas._pagesize[0] != 595:
+                clip(canvas, path, **options)
+
         for name, broken, reason in [("drawString", lose_sign, "wrong text"),
-                                     ("rect", lose_border, "unstroked cell")]:
+                                     ("rect", lose_border, "unstroked cell"),
+                                     ("clipPath", lose_clip, "unclipped cell")]:
             with patch.object(Canvas, name, broken):
                 self.assertIn(reason, self.run_case("bad", args, 2))
+
+    @PDF
+    @unittest.skipUnless(shutil.which("pdftoppm") and find_spec("PIL"),
+                         "optional Poppler and Pillow for raster edge verification")
+    def test_tight_original_bbox_no_pixels_outside_measured_region(self):
+        from PIL import Image, ImageDraw
+
+        for angle in (0, 90, 270):
+            with self.subTest(angle=angle):
+                data = paper(angle)
+                data[0].update(units_count=1, units=data[0]["units"][1:2])
+                reg = data[1]["pages"][0]["regions"][0]
+                del reg["title_en"], reg["footnote_en"]
+                reg["bbox"] = reg["body_bbox"][:]
+                self.setup_case(data, {})
+                self.run_case("proof", self.pin(self.signed()))
+                pdf = self.root / "proof" / "table-original.pdf"
+                raw = subprocess.check_output(["pdftoppm", "-png", "-r", "288", "-singlefile", str(pdf)])
+                view = Image.open(BytesIO(raw)).convert("L")
+                x, y, r, b = [v*4 for v in reg["bbox"]]
+                inside = view.crop([x, y, r, b])
+                self.assertGreater(sum(inside.histogram()[:230]), 300, "drawing vanished")
+                outside = view.copy()
+                ImageDraw.Draw(outside).rectangle([x, y, r-1, b-1], fill=255)
+                self.assertEqual(outside.getextrema(), (255, 255), "ink outside measured region")
 
     @PDF
     def test_no_partial_output_on_overflow_or_unsupported_text(self):
