@@ -85,3 +85,5 @@ Lần hai dựng lại bằng cùng môi trường, đối chiếu tệp định
 và từng byte của hai PDF. `evidence/companion-receipt.json` chỉ ghi nhận
 bằng chứng kỹ thuật, không xác thực danh tính, không thay duyệt chuyên môn,
 không mở khóa `release`, không chứng nhận chương hay trang đã dịch.
+
+Nếu chương còn có hình thay nhãn tại chỗ, [kiểm kê hỗn hợp cả chương](chapter-composite.md) có thể đối chiếu lại cặp nền và từng khóa tách trang. Chỉ tạo sổ bằng chứng, **chưa tạo hai PDF hoàn chỉnh**.
