@@ -15,6 +15,18 @@ from .storage import (decode, digest, encode, fields, identifier, plain,
 from .visual import _visual_units
 
 
+# The unit guard handles numbered expressions; these marks also occur in bare
+# headers, titles, notes and charged labels. Only fold explicit glyph aliases.
+_MARK_WIDTH = str.maketrans("＜＞＝！＋－", "<>=!+-")
+_MARK_ALIAS = {">=": "≥", "<=": "≤", "!=": "≠"}
+_MARK = re.compile(r">=|<=|!=|\^[+-]|[<>=≤≥≠≈~/±∓₊₋×÷+-]")
+_PART_SUFFIX = {"table_rows": "_rows", "table_title": "_title", "table_footnote": "_foot"}
+
+
+def _marks(value):
+    return [_MARK_ALIAS.get(mark, mark) for mark in _MARK.findall(value.translate(_MARK_WIDTH))]
+
+
 def _edges(values, count, extent):
     require(isinstance(values, list) and len(values) == count + 1 and
             all(type(n) in (int, float) for n in values) and values[0] == 0
@@ -56,8 +68,7 @@ def _content(uid, text, vi, rules):
     require(not any(x["severity"] == "error" or x["code"] == "number_order" for x in checks),
             f"{uid}: check translation, tags, numbers and glossary")
     (units, rest), (target, other) = _visual_units(text), _visual_units(vi)
-    marks = re.compile(r"[/±∓₊₋×÷]|(?<!\w)[+-](?!\w)")
-    require(units == target and marks.findall(rest) == marks.findall(other),
+    require(units == target and _marks(rest) == _marks(other),
             f"{uid}: changed symbols or units")
     return dict(id=uid, text=text, translation=vi, warnings=[x["code"] for x in checks])
 
@@ -104,6 +115,28 @@ def _one(rows, key, value):
     return hits[0]
 
 
+def _check_inventory(units, regions, selected, page):
+    tables = {}
+    for region in regions:
+        if region.get("kind") != "table":
+            continue
+        rid = identifier(region.get("id"))
+        require(rid not in tables, "ambiguous table region ID")
+        tables[rid] = region
+    number = selected["table_num"]
+    if number is not None:
+        require(sum(r.get("table_num") == number for r in tables.values()) == 1,
+                "ambiguous table number on selected page")
+    for unit in units:
+        kind = unit.get("kind")
+        suffix = _PART_SUFFIX.get(kind) if isinstance(kind, str) else None
+        if suffix is None or _number(unit.get("page")) != page:
+            continue
+        owner = tables.get(unit["uid"].removesuffix(suffix)) if unit["uid"].endswith(suffix) else None
+        require(owner is not None and (number is None or unit.get("table_num") != number
+                                      or owner is selected), "ambiguous table unit on selected page")
+
+
 def inspect_table(batch_raw: bytes, layout_raw: bytes, grid_raw: bytes, rules_raw: bytes) -> dict:
     """Check one explicitly selected table, not the other regions or the whole book."""
     batch, layout, grid = map(decode, (batch_raw, layout_raw, grid_raw))
@@ -133,7 +166,8 @@ def inspect_table(batch_raw: bytes, layout_raw: bytes, grid_raw: bytes, rules_ra
             and folios[pages.index(p)] == page.get("book_page"), "printed page mismatch")
     size = [page.get("width"), page.get("height")]
     require(all(type(n) in (float, int) and 72 <= n <= 2880 for n in size), "bad page size")
-    reg = _one(page.get("regions"), "id", rid)
+    regions = _records(page.get("regions"))
+    reg = _one(regions, "id", rid)
     fields(reg, "id kind table_num bbox body_bbox rows_en",
            "rotated cell_rowspans cell_colspans is_continuation title_en footnote_en fill")
     rotation = grid["rotated"]
@@ -148,6 +182,7 @@ def inspect_table(batch_raw: bytes, layout_raw: bytes, grid_raw: bytes, rules_ra
     count = batch.get("units_count", len(units))
     ids = {identifier(u.get("uid")) for u in units}
     require(type(count) is int and count == len(units) == len(ids), "bad unit inventory")
+    _check_inventory(units, regions, reg, p)
     unit = _one(units, "uid", identifier(rid + "_rows"))
     fields(unit, "uid page kind table_num rows_en rows_vi",
            "rotated cell_rowspans cell_colspans is_continuation")

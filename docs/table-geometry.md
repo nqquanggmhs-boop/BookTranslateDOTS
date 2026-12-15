@@ -47,6 +47,13 @@ python -m booktranslate.table_geometry batch.json --layout layout_manifest.json 
 - `cells` liệt kê mỗi ô neo một lần với `row` và `col` **từ 1**, `rowspan`,
   `colspan`, `upright_bbox` cục bộ và `bbox` trên trang gốc (gốc trên trái).
   `slots` trỏ từng vị trí lưới về ID ô neo, không sao chép chữ vào ô bị phủ.
+- Trên trang đang xét, mỗi phần bảng phải trỏ về đúng ID vùng bằng đuôi
+  `_rows`, `_title` hoặc `_foot`. Không bỏ qua phần không xác định được bảng;
+  số bảng đã khai không được trùng với vùng bảng khác trên cùng trang.
+- Dấu so sánh, phép tính và dấu điện tích trong tiêu đề, ô và chú thích được
+  đối chiếu cả khi đứng một mình. Chỉ coi các cách ghi tương đương rõ ràng là
+  giống nhau (ví dụ `>=` và `≥`); không thay dấu bằng diễn giải, không đổi
+  vị trí chỉ số trên/dưới và không sửa nguyên văn đầu vào.
 - Đối chiếu thủ công cạnh lưới, hướng, ký hiệu, từng ô và chú thích với nguồn.
   Băm khớp không chứng minh số đo đúng. Trạng thái duy nhất là
   `needs_geometry_review`; không dùng kết quả để đánh dấu đã kiểm hình hay chuyên môn.

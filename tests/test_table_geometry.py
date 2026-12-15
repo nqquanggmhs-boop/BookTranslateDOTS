@@ -134,6 +134,67 @@ class GeometryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "conflicting generated"):
             inspect_table(*inputs(batch, layout, grid))
 
+    def test_merged_header_and_bare_marks_preserve_symbol_meaning(self):
+        for en, vi in [("Length ≥ (cm)", "Chiều dài ≤ (cm)"),
+                       ("Length ≥ (cm)", "Chiều dài (cm)"),
+                       ("≥", "≤"), (">", "<"), ("≈", "="),
+                       ("X+", "X−"), ("X−", "X"), ("X⁺", "X-"),
+                       ("X₋", "X₊"), ("A >= B", "A > B")]:
+            with self.subTest(en=en, vi=vi):
+                batch, layout, grid = paper(270)
+                row = batch["units"][1]
+                row["rows_en"][0][1], row["rows_vi"][0][1] = en, vi
+                layout["pages"][0]["regions"][0]["rows_en"] = deepcopy(row["rows_en"])
+                with self.assertRaisesRegex(ValueError, "symbols or units"):
+                    inspect_table(*inputs(batch, layout, grid))
+
+    def test_rotated_merged_header_equivalent_marks_do_not_rewrite_text(self):
+        from unicodedata import normalize
+        for angle, en, vi in [
+                (90, "Length ≥ (cm)", normalize("NFD", "Chiều dài >= (cm)")),
+                (270, "Length ＜＝ (cm)", "Chiều dài ≤ (cm)"),
+                (90, "X−", "X-"), (270, "X⁺", "X⁺"),
+                (90, "Width ≥2 cm", "Rộng >=2 cm")]:
+            with self.subTest(angle=angle, en=en, vi=vi):
+                batch, layout, grid = paper(angle)
+                row = batch["units"][1]
+                row["rows_en"][0][1], row["rows_vi"][0][1] = en, vi
+                layout["pages"][0]["regions"][0]["rows_en"] = deepcopy(row["rows_en"])
+                anchor = inspect_table(*inputs(batch, layout, grid))["cells"][1]
+                self.assertEqual((anchor["text"], anchor["translation"], anchor["colspan"]),
+                                 (en, vi, 2))
+
+    def test_extra_parts_and_duplicate_same_page_table_number_are_ambiguous(self):
+        for uid, kind, number in [
+                ("sheet_other_rows", "table_rows", "5.1"),
+                ("sheet_other_title", "table_title", "5.1"),
+                ("sheet_other_foot", "table_footnote", None)]:
+            with self.subTest(uid=uid):
+                batch, layout, grid = paper()
+                part = dict(uid=uid, page=3, kind=kind)
+                if number is not None:
+                    part["table_num"] = number
+                batch["units"].append(part)
+                batch["units_count"] += 1
+                with self.assertRaisesRegex(ValueError, "ambiguous table"):
+                    inspect_table(*inputs(batch, layout, grid))
+        batch, layout, grid = paper()
+        layout["pages"][0]["regions"].append(dict(id="second", kind="table", table_num="5.1"))
+        with self.assertRaisesRegex(ValueError, "ambiguous table"):
+            inspect_table(*inputs(batch, layout, grid))
+
+    def test_unrelated_table_same_page_and_same_number_other_page_are_not_selected(self):
+        batch, layout, grid = paper(270)
+        expected = inspect_table(*inputs(batch, layout, grid))
+        other = dict(id="other", kind="table", table_num="5.2")
+        layout["pages"][0]["regions"].append(other)
+        batch.update(pages_1based=[3, 4], book_pages=[8, 9], units_count=6)
+        batch["units"] += [dict(uid="other_rows", page=3, kind="table_rows", table_num="5.2"),
+                           dict(uid="other_foot", page=3, kind="table_footnote"),
+                           dict(uid="different_rows", page=4, kind="table_rows", table_num="5.1")]
+        result = inspect_table(*inputs(batch, layout, grid))
+        self.assertEqual((result["cells"], result["parts"]), (expected["cells"], expected["parts"]))
+
     def test_cli_sidecar_does_not_authorize_old_import(self):
         with TemporaryDirectory() as d, redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             root = Path(d).resolve()

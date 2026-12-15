@@ -1,0 +1,62 @@
+# Đối chiếu từ lô nhập đến hai PDF và gói đọc v1
+
+Quy trình **ngoại tuyến** cho lô GMHS có hình hoặc bảng và đã đo bố cục. Mỗi bước dừng nếu thiếu dữ liệu. Không phải công cụ dịch tự động, không xác minh danh tính, không thay thế duyệt chuyên môn. Bản HTML v1 vẫn giữ ảnh nguồn; hai bản dịch nhãn trực tiếp nằm ở PDF đối chiếu. Giữ tài liệu, bằng chứng, font và mọi thư mục chạy bên ngoài Git.
+
+## 1. Nhập, lưu tiến độ và sửa nháp
+
+- Xem [nhập GMHS](gmhs-visual.md) và [định dạng](format.md). Đối chiếu số trang in với chỉ số trang PDF, dùng đúng phiên bản nguồn. Giữ một bản cục bộ ổn định của **cả** `glossary_rules.json` và `GLOSSARY.md` (xuất văn bản một lần nếu là tài liệu trực tuyến) cạnh `project.json`. Quy tắc JSON kiểm tự động, tệp thuật ngữ được ghim bằng SHA-256 để người kiểm đối chiếu nghĩa; không tự hiểu nội dung Markdown.
+- Điền trường `vi` của từng đoạn trong `translations.json`, không sửa nguồn. Lưu SHA checkpoint riêng. Chỉ dùng `resume` khi bản dịch bị thiếu hoặc trùng khít; không xóa nháp để thử. Khôi phục làm mất hiệu lực duyệt cũ.
+
+```sh
+python -m booktranslate.import_gmhs batch.json --layout layout_manifest.json --assets assets --book demo --chapter C01 --title "Mẫu" --out job
+# Đặt hai tệp thuật ngữ vào job trước checkpoint.
+python -m booktranslate progress job/project.json
+python -m booktranslate checkpoint job/project.json --out saved
+# Nếu cần: python -m booktranslate resume job/project.json --from saved --expected SHA_SAVED
+# Hoàn tất bản dịch rồi kiểm:
+python -m booktranslate check job/project.json --out check1
+```
+
+## 2. Đếm nguồn và kiểm vùng xóa độc lập
+
+Chuẩn bị `plan.json` từ [các vùng đã đo](render-proofs.md). Không tự chia ô hoặc bỏ nhãn. Dùng cả mã băm của kế hoạch và số trang được kê; tệp dự kiến không chứng minh trang gốc chưa kê đã được xử lý.
+
+```sh
+python -m booktranslate.proof_bundle job/project.json --layout plan.json --census-only --out census
+python -m booktranslate.render_proofs job/project.json --layout plan.json --inspect-masks --out masks
+```
+
+- Người kiểm thứ hai đối chiếu **từng trang nguồn**, kể cả trang không có hình: đối chiếu các băm của lô/bản đồ/tệp thuật ngữ, kiểm ID, loại, số phần nối, hình và tọa độ nhãn, các ô bảng và chỉ dẫn ngay trong ảnh. Nếu thiếu, sửa lô/bản đồ trước, nhập lại và kiểm lại. Không sửa `inventory`. Trên bản sao `scope.json` của `census/candidate.json`, điền `prepared_by`, `reviewer` khác nhau; chỉ khi đạt mới đặt `checked_against_source` và `checked_glossary` thành `true`.
+- Kiểm [mặt nạ Tier 1](render-proofs.md) rồi lưu phiếu riêng `ink.json`. Nếu không có Tier 1, bỏ lệnh kiểm mặt nạ và tùy chọn `--mask-reviews` ở cả hai bước sau. Dùng cùng định danh người chuẩn bị trên cả ba phiếu, không tự duyệt. Lấy các mã SHA-256 tin cậy từ người kiểm (dạng chữ thường; ví dụ `Get-FileHash` trên Windows). Không tự điền hoặc ghim các phiếu chưa đối chiếu.
+
+## 3. Xem hai bản và đánh giá riêng
+
+```sh
+python -m booktranslate.proof_bundle job/project.json --layout plan.json --coverage scope.json --expected SHA_SCOPE --font Regular.ttf --mask-reviews ink.json --out preview
+```
+
+`needs_independent_reviews`: chỉ có bản thử, chưa có gói đọc. Đối chiếu `proofs/original.pdf`, `proofs/reflow.pdf` và `proofs/layout-audit.json` với bản nguồn. Người kiểm hình hoàn tất [phiếu hình](visual.md) từ `visual/visual-review.json` thành `signed-visual.json`. Một người kiểm biên tập **khác người chuẩn bị và người kiểm hình** đối chiếu `editorial/proof.html`, cảnh báo, tài liệu và thuật ngữ; lưu bản điền riêng từ `editorial/review.json` thành `signed-book.json`. Không ghi duyệt chuyên môn khi chỉ kiểm kỹ thuật.
+
+Cả hai phiếu phải giữ nguyên `bundle_scope` (SHA của phạm vi đã đối chiếu, `GLOSSARY.md`, hai PDF và bản kiểm bố cục). Nếu bất kỳ mã nào thay đổi, tạo bản thử mới và yêu cầu cả hai người kiểm lại. Không chuyển chữ ký cũ sang phiếu mới.
+
+## 4. Kiểm lại đúng dữ liệu và nhận gói cục bộ
+
+```sh
+python -m booktranslate.proof_bundle job/project.json --layout plan.json --coverage scope.json --expected SHA_SCOPE --font Regular.ttf --mask-reviews ink.json --editorial signed-book.json --editorial-pin SHA_BOOK --review signed-visual.json --visual-pin SHA_VISUAL --out inspected
+python -m booktranslate verify inspected/v1 --expected SHA_RECEIPT
+```
+
+Hai băm `visual_sha256` và `editorial_sha256` trong `summary.json` chỉ đúng hai phiếu đã ghim. Để tương thích, sau khi kiểm phạm vi, lệnh tách phần lõi theo định dạng cũ vào `visual-core.json` (băm trong `visual/visual-evidence.json`) và `v1/review.json`. Bản thân biên nhận v1 không chứng minh đã duyệt phạm vi; giữ riêng cả phiếu đã ghim và băm của `summary.json`.
+
+Lệnh dựng lại hai PDF rồi kiểm lại băm, ánh xạ, thứ tự chữ có thể trích xuất, số trang thực, vị trí ảnh, kích thước và điểm ảnh trước khi ghi kết quả. `local_reviews_recorded` ghi nhận đối chiếu **trên máy**; lấy `SHA_RECEIPT` từ `v1_receipt_sha256` trong `summary.json` và giữ độc lập. PDF vẫn mang dấu bản đối chiếu, không phải gói phát hành. Lỗi trả mã khác 0; chọn thư mục mới khi chạy lại. Thay đổi bản dịch, chú giải, vùng đo hay tài nguyên thì phải tạo lại bằng chứng.
+
+## Giới hạn và kiểm thử
+
+Dùng Python 3.12, font TTF cục bộ có quyền nhúng đủ ký tự (thêm `--bold`, `--italic`, `--bold-italic` khi cần). Thử đầu cuối với ReportLab 4.4.10, Pillow 13.0.0, pypdf 6.21.4 và DejaVu Serif. Không tự tải gói hoặc font. Đặt biến `MEDLOOM_TEST_FONT` tới TTF để chạy thử trên Windows. Môi trường chỉ có thư viện chuẩn **bỏ qua** thử PDF thật, không được tính là đã kiểm đầu cuối.
+
+```sh
+python -B -m unittest tests.test_proof_bundle -v
+python -B -S -m unittest tests.test_proof_bundle -v
+```
+
+Mẫu giấy kiểm khôi phục nháp, mặt nạ, hai trang có chữ ngắt cột, nhãn và ô bảng. Chỉ bộ thử mới giả lập quyết định trên dữ liệu trung tính. Đối chiếu chữ chuẩn hóa Unicode và bỏ khoảng trắng, không chứng minh chữ có đủ độ tương phản hay không bị che. Chưa hỗ trợ lô không có đối tượng thị giác, một đoạn chia nhiều trang đích, bảng gộp/xoay, mặt nạ phức tạp hoặc công cụ kết xuất khác. Gặp trường hợp chưa hỗ trợ thì dừng và giữ nguyên bản gốc. Xem #20 và #26 trước khi áp dụng trên toàn tài liệu.
