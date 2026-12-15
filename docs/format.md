@@ -56,6 +56,14 @@ Ví dụ tối thiểu cho dự án biên soạn trực tiếp:
 - **GMHS:** một tệp `batch_*_en.json` hoặc `batch_*_vi.json` mỗi lần, dùng `pages_1based`, `units[].uid/page/kind/en/vi`. `table_rows` tách `rows_en/rows_vi` thành ô có ID `uid-rNcM`. `figure_caption.image` dùng `assets/...`; truyền `--assets` trỏ đúng thư mục ảnh gốc. `split_needed` và `split_target_uids` chuyển thành số dấu ngắt bắt buộc, không tái dựng cột. Bảng đồ họa, ô rỗng/gộp, nhãn trục phức tạp, loại không biết, trang không có unit riêng phải rà và chuẩn hóa thủ công. Các gợi ý dàn trang của bộ cũ không được tái tạo hoặc dùng để chứng minh tính đầy đủ.
 - **PDF:** dùng `pypdf` riêng cho trang có lớp chữ, phạm vi 1-based tính cả hai đầu, tối đa 512 trang/lần, tối đa 256 MiB. Một đoạn cho mỗi trang, không tự đọc cột, phục hồi bảng, OCR hay lấy ảnh. Luôn đối chiếu với bản PDF gốc. Không dùng trình phân tích tài liệu cho tệp không đáng tin cậy. Trường `origin.input_sha256` ràng buộc lần nhập, không tự mở lại tài liệu gốc khi xuất.
 
+### Khi phần chữ của trang PDF chỉ còn số trang
+
+Với nguồn có `origin.format = "pdf"`, nếu toàn bộ trang chỉ có một đoạn `paragraph` trông như số trang (ví dụ `Page 2`, `3 / 12`, `4`, `— 5 —`, `Trang 6`), `init` thêm trường `pdf_page_marker_only` vào kết quả CLI, liệt kê **vị trí trang trong PDF**, bắt đầu từ 1. Không ghi nội dung trang vào thông báo. Không thay đổi schema v1.
+
+`check` và `release` kiểm tra lại trên nguồn đã nhập, không cần mở PDF hoặc cài pypdf. So từng trang bị đánh dấu với bản gốc: nếu mất nội dung, sửa lại nguồn có đối chiếu, chạy `prepare` rồi kiểm và duyệt lại. Nếu trang thực sự chỉ có số trang, xác nhận cảnh báo bằng đúng ID phát hiện; khi thiếu xác nhận, lệnh xuất bị chặn. Không dùng dấu vân tay để chứng minh đã lấy đủ chữ.
+
+Đây là dấu hiệu hẹp dựa vào văn bản, không dò ảnh hoặc OCR. Trang có logo nhưng đủ chữ không bị đánh dấu chỉ vì có hình. Trang chỉ còn tiêu đề, vài từ khác hoặc số La Mã vẫn có thể bị bỏ sót. Trang trắng hay không có lớp chữ hữu dụng vẫn dừng nhập như trước.
+
 ## 3. Dịch, thuật ngữ và QA
 
 ```sh

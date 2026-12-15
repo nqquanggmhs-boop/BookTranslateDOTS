@@ -36,6 +36,8 @@ python -m booktranslate init input.pdf --format pdf --first 1 --last 3 --book de
 
 Chỉ lựa chọn PDF cần cài riêng `pypdf` (đã thử 6.21.4). Chỉ mở tài liệu đáng tin cậy. Trang trắng hoặc không trích được chữ sẽ dừng. **Không có OCR hoặc dàn trang PDF giống bản in.**
 
+Nếu `init` trả về `"pdf_page_marker_only": [2]`, hãy mở trang thứ 2 của PDF: phần chữ lấy được có thể chỉ là số trang, còn thân bài nằm trong ảnh. Nếu thiếu nội dung, dừng dịch trang đó và bổ sung nguồn đã đối chiếu. Cảnh báo cũng xuất hiện trong `proof.html`; chỉ xác nhận khi đã xem bản gốc. Không có cảnh báo không có nghĩa là đã lấy đủ chữ.
+
 | Bước | Thao tác |
 |---|---|
 | 1. Nguồn | Kiểm tra trang, đoạn, hình và ô bảng trong `source.json`. `init` tạo luôn `project.json` và `translations.json`. Khi nhập lô GMHS, nội dung `vi` sẵn có vẫn là bản nháp. |

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from itertools import groupby
 from pathlib import Path
 import re
 
@@ -16,6 +17,8 @@ SPLIT = "||SPLIT||"
 INLINE = re.compile(r"</?(?:em|strong|sup|sub|i|b)>")
 SCRIPT_TAGS = {"<sup>", "</sup>", "<sub>", "</sub>"}
 SCRIPT_UNIT = re.compile(rf"(?<![^\W\d_])(?:{_NAMES})$")
+_PAGE_ONLY = re.compile(r"(?:(?:page|p\.|trang|tr\.)\s*)?\d{1,7}(?:\s*(?:/|of)\s*\d{1,7})?",
+                        re.IGNORECASE)
 WIRE_VERSION = "booktranslate:" + __version__
 
 
@@ -116,6 +119,26 @@ class Source:
     records: list[dict]
     assets: dict[str, bytes]
     fingerprint: str
+
+    def pdf_page_markers(self) -> dict[str, int]:
+        """A lone folio can be the only text layer on an otherwise scanned page.
+
+        Check the entire normalized page, not every short string or table cell.
+        This is a review signal, not an image detector or proof of coverage.
+        """
+        if self.project.get("origin", {}).get("format") != "pdf":
+            return {}
+        markers = {}
+        for _, group in groupby(self.records, key=lambda r: (r["chapter"], r["page"])):
+            row = next(group)
+            if row["kind"] != "paragraph" or next(group, None) is not None:
+                continue
+            text = row["text"].strip()
+            if len(text) > 2 and text[0] in "-–—" and text[0] == text[-1]:
+                text = text[1:-1].strip()
+            if _PAGE_ONLY.fullmatch(text):
+                markers[row["id"]] = row["page"]
+        return markers
 
     def packet(self, values: dict[str, str] | None = None) -> dict:
         """Deterministic local translation-provider boundary. No implicit fallback."""
@@ -233,9 +256,15 @@ def assess(path: Path) -> Assessment:
     responses = read(root / cfg["translations"])
     targets = _translations(responses, source)
     segments, issues = [], []
+    markers = source.pdf_page_markers()
     for row in source.records:
         uid = row["id"]
         vi = targets[uid]
+        if uid in markers:
+            issues.append(dict(severity="warning", scope="translation", id=uid,
+                               code="pdf_page_marker_only",
+                               message=f"Trang PDF {markers[uid]} chỉ có dấu hiệu số trang. "
+                                       "Đối chiếu PDF gốc; nếu thiếu nội dung, nhập lại trước khi duyệt."))
         for issue in _qa(row, vi, rules):
             issues.append(dict(issue, scope="translation", id=uid))
         merged = dict(row, book=cfg["book"], vi=vi,

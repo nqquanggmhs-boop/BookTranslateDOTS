@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 from copy import deepcopy
+from importlib.util import find_spec
 import io
 import json
 from pathlib import Path
@@ -509,6 +510,106 @@ class Workflow(unittest.TestCase):
         self.approval.write_bytes(encode(self.decide()))
         info = self.cli("release", self.path, "--review", self.approval, "--out", self.out)
         self.cli("verify", self.out, "--expected", info["receipt_sha256"])
+
+    def test_pdf_marker_gate_rechecks_even_without_local_pdf(self):
+        # Simulate the normalized output, not a claim that the PDF was OCR'd.
+        src = self.temp / "paper.pdf"
+        src.write_bytes(b"synthetic-input")
+        text = ["Short title", "Page 2", "3 / 12", "4 cm", "Page 5 notes", "— 6 —"]
+        rows = [dict(id=f"s{i}", page=i, kind="paragraph", text=t)
+                for i, t in enumerate(text, 1)]
+        data = dict(schema=1, chapters=[dict(id="paper", title="Paper", segments=rows)])
+        root = self.temp / "paper"
+        with patch("booktranslate.adapters.extract_pdf", return_value=data):
+            meta = self.cli("init", src, "--format", "pdf", "--first", 1, "--last", 6,
+                            "--book", "paper", "--chapter", "paper", "--title", "Paper",
+                            "--out", root)
+        self.assertEqual(meta["pdf_page_marker_only"], [2, 3, 6])
+        self.assertNotIn("Short title", json.dumps(meta))
+        src.unlink()  # subsequent checks must not reopen or need the PDF
+        (root / "glossary_rules.json").write_bytes(encode({"traps": [{"forbidden": ["test"]}]}))
+        translations = root / "translations.json"
+        packet = obj(translations)
+        targets = ["Tiêu đề", "Trang 2", "3 / 12", "4 cm", "Ghi chú trang 5", "— 6 —"]
+        for unit, target in zip(packet["units"], targets, strict=True):
+            unit["vi"] = target
+        translations.write_bytes(encode(packet))
+        project = root / "project.json"
+        proof = self.temp / "proof"
+        self.cli("check", project, "--out", proof)
+        qa = obj(proof / "qa.json")
+        cases = [x for x in qa["findings"] if x["code"] == "pdf_page_marker_only"]
+        self.assertEqual([x["id"] for x in cases], ["s2", "s3", "s6"])
+        self.assertTrue(all(x["severity"] == "warning" for x in cases))
+        self.assertIn("Trang PDF 2", (proof / "proof.html").read_text(encoding="utf-8"))
+        review = proof / "review.json"
+        approval = obj(review)
+        approval.update(reviewer="PAPER_TEST_ONLY", approve_book=True,
+                        acknowledge=[i for i in qa["warnings"] if i != cases[0]["finding_id"]])
+        review.write_bytes(encode(approval))
+        self.assertIn("acknowledge", self.cli("release", project, "--review", review,
+                                             "--out", self.out, code=2))
+        self.assertFalse(self.out.exists())
+        # Only in this paper fixture, the listed folios are intentionally empty.
+        approval.update(acknowledge=qa["warnings"])
+        review.write_bytes(encode(approval))
+        info = self.cli("release", project, "--review", review, "--out", self.out)
+        self.cli("verify", self.out, "--expected", info["receipt_sha256"])
+
+    def test_pdf_marker_scope_is_one_paragraph_per_pdf_page(self):
+        root = self.directory
+        cfg = obj(self.path)
+        cfg.pop("study")
+        pages = [(1, "Page 1"), (1, "Content"), (2, "P. 2"), (3, "Page 3 of 9"),
+                 (4, "4"), (5, "-5"), (6, "Page 6\n7 cm"), (7, "TRANG\u00a07"),
+                 (8, "Title"), (9, "9 cm")]
+        rows = [dict(id=f"s{i}", page=n, kind="paragraph", text=t)
+                for i, (n, t) in enumerate(pages)]
+        rows.append(dict(id="cell", page=10, kind="table_cell", table="a", row=1, col=1,
+                         text="10"))
+        (root / "source.json").write_bytes(encode(
+            dict(schema=1, chapters=[dict(id="paper", title="Paper", segments=rows)])))
+        for fmt in (None, "luka", "gmhs", "pdf"):
+            if fmt:
+                cfg["origin"] = dict(format=fmt, input_sha256="a" * 64)
+            self.path.write_bytes(encode(cfg))
+            packet = load_project(self.path).packet({row["id"]: row["text"] for row in rows})
+            self.translations.write_bytes(encode(packet))
+            cases = [x for x in assess(self.path).report["findings"]
+                     if x["code"] == "pdf_page_marker_only"]
+            with self.subTest(fmt=fmt):
+                self.assertEqual([x["id"] for x in cases],
+                                 ["s2", "s3", "s4", "s7"] if fmt == "pdf" else [])
+
+    @unittest.skipUnless(find_spec("pypdf"), "Optional PDF adapter")
+    def test_pdf_mixed_pages_warn_but_image_only_still_blocks(self):
+        from pypdf import PdfWriter
+        from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject as N
+
+        pdf = self.temp / "paper.pdf"
+        writer = PdfWriter()
+        font = DictionaryObject({N("/Type"): N("/Font"), N("/Subtype"): N("/Type1"),
+                                 N("/BaseFont"): N("/Helvetica")})
+        # A solid tile is drawn as an inline image, not a text object.
+        tile = b"q 100 0 0 60 50 50 cm BI /W 1 /H 1 /CS /RGB /BPC 8 /F /AHx ID 007080> EI Q\n"
+        for text, image in [("Short title", False), ("Page 2", True), ("", True)]:
+            page = writer.add_blank_page(width=300, height=180)
+            page[N("/Resources")] = DictionaryObject({N("/Font"): DictionaryObject({N("/F1"): font})})
+            stream = DecodedStreamObject()
+            commands = tile if image else b""
+            if text:
+                commands += f"BT /F1 12 Tf 30 20 Td ({text}) Tj ET".encode()
+            stream.set_data(commands)
+            page.replace_contents(stream)
+        writer.write(str(pdf))
+        base = ["init", pdf, "--format", "pdf", "--book", "paper", "--chapter", "paper",
+                "--title", "Paper", "--first", 1]
+        clean = self.cli(*base, "--last", 1, "--out", self.temp / "clean")
+        self.assertNotIn("pdf_page_marker_only", clean)
+        mixed = self.cli(*base, "--last", 2, "--out", self.temp / "mixed")
+        self.assertEqual(mixed["pdf_page_marker_only"], [2])
+        self.assertIn("OCR", self.cli(*base, "--last", 3, "--out", self.out, code=2))
+        self.assertFalse(self.out.exists())
 
     def test_cli_init_luka_and_full_manifest_digest(self):
         md = self.temp / "chapter.md"
