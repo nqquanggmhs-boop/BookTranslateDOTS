@@ -28,3 +28,12 @@ jobs:
       - run: python -B -S -m booktranslate check examples/demo/project.json --out work/proof
       - run: python -B -S -m booktranslate release examples/demo/project.json --review examples/demo/review.json --out work/release
       - run: python -B -S -m booktranslate verify work/release
+      - name: PDF intake (opt-in for this PR head only)
+        if: runner.os == 'Linux' && vars.MEDLOOM_PDF_INTAKE_SHA == github.event.pull_request.head.sha
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          python -I -m venv "$RUNNER_TEMP/pdf-intake"
+          py="$RUNNER_TEMP/pdf-intake/bin/python"
+          "$py" -I -m pip --isolated --disable-pip-version-check install --require-hashes --only-binary=:all: --no-deps -r tools/pdf-intake-requirements.txt
+          "$py" -B -I tools/check_pdf_intake.py

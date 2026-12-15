@@ -26,3 +26,21 @@ Lượt đầu có kiểm thử PDF nếu đã cài pypdf. Lượt `-S` loại b
 1. Chọn một đợt nhỏ có nguồn được phép dùng. So từng đoạn với nguồn gốc, gồm số trang, cột, nhãn và hình. Không giả định PDF tự tách đúng.
 2. Xác minh đúng phiên bản glossary đã nạp, đối chiếu các trường không tự kiểm, các từ chuyên môn, số, đơn vị và chứng cứ. Có người có chuyên môn duyệt, không xem kết quả kiểm tra tự động là chứng nhận.
 3. Kiểm tra trực quan trên máy đích và kiểm thử importer riêng nếu có kế hoạch nhập học liệu. Chưa có OCR, overlay, đo hiển thị ứng dụng thật, xuất APKG/EPUB hoặc tích hợp sản xuất.
+
+## Bằng chứng nhập PDF riêng (#12)
+
+Lượt lõi `-S` **không** kiểm chứng bộ nhập PDF. Trên mốc triển khai có **3** ca tùy chọn chỉ cần `pypdf` (không còn là 2): tệp hỏng và dọn đầu ra; dải trang, ID, trang trắng và mã hóa; lệnh `init` cảnh báo số trang đơn độc và chặn trang chỉ có ảnh. Không gộp các ca này với kiểm thử dựng hình, hai bố cục PDF hoặc duyệt chuyên môn.
+
+Trước khi gộp thay đổi liên quan đến nhập PDF, ghi vào PR mã commit đã kiểm, môi trường, tên ba ca và kết quả. Khi bước CI tùy chọn chưa chạy, cần bằng chứng cục bộ ở đúng phiên bản. Dùng Python 3.12, checkout sạch và môi trường ảo mới đặt ngoài checkout. Chỉ khâu cài đặt cần tải gói; có thể thêm `--no-index --find-links <thư-mục-wheel>` nếu đã có wheel đã kiểm. Ví dụ trên Linux:
+
+```sh
+sandbox=$(mktemp -d)
+python -I -m venv "$sandbox/pdf-intake"
+py="$sandbox/pdf-intake/bin/python"
+"$py" -I -m pip --isolated --disable-pip-version-check install --require-hashes --only-binary=:all: --no-deps -r tools/pdf-intake-requirements.txt
+"$py" -B -I tools/check_pdf_intake.py
+```
+
+Bước kiểm trả 0 khi cả ba ca chạy đạt, 1 khi thiếu ca, ca bị bỏ qua, lỗi hoặc thất bại dự kiến, 2 khi thiếu hoặc sai phiên bản `pypdf`. Không tính các ca tùy chọn khác là đã chạy. Khi nâng phiên bản, đối chiếu lại SHA-256 của wheel và cập nhật đồng thời tệp khóa và bộ kiểm.
+
+**GitHub Actions:** mặc định không chạy bước bổ sung. Chỉ sau khi kiểm tra ngân sách và mã nguồn, người quản lý có thể đặt biến kho `MEDLOOM_PDF_INTAKE_SHA` bằng đúng SHA đầu nhánh PR đã xem, trước sự kiện `pull_request` cho commit đó. Đổi biến không tự khởi động lượt chạy. Xóa biến khi xong. Chỉ thêm một bước cuối ở Linux, giới hạn 2 phút trong giới hạn 8 phút hiện có; không thêm runner hay quyền ghi. Không bật nếu chưa xác minh được ngân sách. Bước này bị bỏ qua không phải là bằng chứng đạt.
