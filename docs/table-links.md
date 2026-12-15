@@ -40,3 +40,48 @@ python -m booktranslate.table_proofs @src @extra --linked-footnotes --review rev
 
 Kiểm: `python -B -m unittest tests.test_table_links -v` trong môi trường
 đầy đủ như bản nội dòng. Không tính phép thử bị bỏ qua là đạt.
+
+## Khi nhiều tên đích dùng chung một điểm của trang
+
+Mặc định dừng khi tọa độ đích nguồn không trỏ đến ký tự chú thích. Chỉ sau
+khi điều tra nguồn, dùng `--shared-note-map map.json` cùng
+`--linked-footnotes` để **đổi điểm đáp của bản dựng**. Đây không phải tuyên bố
+rằng PDF gốc đã nhảy tới đúng chú thích. Giữ nguyên PDF nguồn.
+
+```json
+{
+  "schema": 1,
+  "source_pdf_sha256": "băm thực tế từ nguồn đã kiểm",
+  "source_page": 3,
+  "landing_pdf_pt": [26, 19],
+  "names": {"Paper.Local:1#A": "a", "Paper.Local:1#B": "b"}
+}
+```
+
+`landing_pdf_pt` là tọa độ PDF gốc từ góc **dưới trái**, không phải tọa
+độ màn hình. Hai hoặc nhiều tên **khác nhau** cùng trỏ đúng trang, đúng
+điểm này, giữ mức phóng. Ghi toàn bộ tên chính xác và đối chiếu mô tả
+một chữ trong nguồn với dấu chú thích ở ô tương ứng và định nghĩa
+chú thích. Nếu khung bấm nguồn lấn qua đúng một cạnh dùng chung, chỉ nhận
+tối đa 0,15 pt trong đúng ô kề đã đo. Toàn bộ nét ký hiệu đích vẫn phải
+nằm trong ô gốc và vùng bấm không được chạm nét ký tự khác. Ghi mức lấn
+trong nhật ký, không nới vùng bấm của hai bản dựng. Không dùng tệp này
+cho liên kết ngoài, đích theo trang khác,
+hành vi nhiều bước, tên trùng hoặc chú thích thật sự vẽ thêm nội dung.
+Nguồn có `/AP` chỉ được nhận nếu khung khớp và luồng thật sự rỗng/đệm,
+không có tài nguyên hay chỉ thị vẽ, và ảnh nguồn không đổi khi ẩn liên kết.
+
+Chế độ này cần PDFium 5.13+ và PyMuPDF (đã thử 1.26.6), cả hai phải
+đọc được nguồn. Với mỗi dấu tham chiếu và đích, bộ kiểm ghim đúng đối
+tượng chữ nguồn: một ký tự, nét tô tối, đục, không có vùng cắt. So ảnh
+hiện tại với ảnh khi tạm ẩn riêng đối tượng và khi chỉ vẽ đối tượng đó
+ở 288 DPI trong bộ nhớ. Cả hình dạng và độ tương phản phải xuất phát
+từ đúng ký tự, không mượn nét kẻ hay nền; kiểm thêm vị trí, nét và điểm
+ảnh bằng MuPDF. Nếu dấu ẩn, trong suốt, bị che hoặc bị cắt thì dừng.
+Không chỉnh hoặc lưu lại bản gốc.
+
+Người kiểm đối chiếu từng liên kết, lý do đổi đích và mục
+`shared-link-remap`; ghim cả bản đồ và bản kiểm. Nhật ký giữ tọa độ chung
+cũ và hai tập tọa độ mới riêng cho bản xoay/dàn lại. Bất kỳ thay đổi nào
+ở bảng ánh xạ, nguồn hoặc bản dựng đều phải review lại. Phạm vi chỉ là
+vùng bảng riêng; không đồng nghĩa với đã kiểm đủ cả trang hay chương.

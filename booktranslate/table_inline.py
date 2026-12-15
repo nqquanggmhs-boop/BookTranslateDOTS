@@ -122,7 +122,7 @@ def _source_text(raw, table, rows):
         raise ValueError("cannot verify measured source text") from exc
 
 
-def bind(inputs, source_pdf, expected, italic, *, linked=False):
+def bind(inputs, source_pdf, expected, italic, *, linked=False, remap_file=None):
     """Review the actual page identity. Do not lose unresolved source links."""
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
@@ -141,7 +141,14 @@ def bind(inputs, source_pdf, expected, italic, *, linked=False):
         if linked:
             from . import table_links
 
-            info = table_links.inspect(raw, table["page"], table["size"], rows, pdf=pdf)
+            remap = None
+            if remap_file is not None:
+                from . import table_link_remap
+
+                mapping = read(remap_file, 32*1024)
+                remap = table_link_remap.load(mapping, expected, table["page"], table["size"])
+                form = dict(form, source_remap=remap, remap_sha256=digest(mapping))
+            info = table_links.inspect(raw, table["page"], table["size"], rows, pdf=pdf, remap=remap)
             info.update(table_bbox=table["bbox"], page_size=table["size"],
                         page_object=[page.indirect_reference.idnum, page.indirect_reference.generation])
             form = dict(form, source_links=info)
@@ -158,7 +165,8 @@ def bind(inputs, source_pdf, expected, italic, *, linked=False):
     _source_text(raw, table, rows)
     font = read(italic, 16 * 1024 * 1024)
     return (table, rows, dict(normal=normal, italic=font),
-            dict(form, purpose="linked_table_region_only" if linked else "inline_table_region_only",
+            dict(form, purpose=("shared_landing_table_region_only" if remap_file else
+                                "linked_table_region_only" if linked else "inline_table_region_only"),
                  source_pdf_sha256=expected,
                  italic_sha256=digest(font)))
 

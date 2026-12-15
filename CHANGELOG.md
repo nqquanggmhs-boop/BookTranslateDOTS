@@ -4,6 +4,8 @@
 
 ### Tính năng
 
+- #26: Bản kiểm [liên kết chú thích dùng chung một điểm đáp](docs/table-links.md) chỉ đổi đích sau đối chiếu tên riêng, dấu và phiếu độc lập; không sao chép tác vụ hay hình trang trí của nguồn.
+
 - #26: [Liên kết chú thích bảng](docs/table-links.md) nội bộ cùng trang, có kiểm đích độc lập ở cả hai PDF; mặc định dừng trên nguồn có chú thích.
 
 - #26: [Kiểm chữ trong bảng đã đo](docs/table-proofs.md) với phông nghiêng, chỉ số, dấu ✓ và ô trống. Đối chiếu lớp chữ gốc và đọc lại hai PDF. Chặn trang có liên kết chưa hỗ trợ; không cấp chứng nhận trang.
