@@ -62,5 +62,5 @@ python -m booktranslate.vector_labels @src --preview ../trial --review ../review
 ```
 
 `mask-receipt.json` chỉ ghi nhận đối chiếu bản xem trước. Băm và tên không
-xác thực danh tính hoặc tự chứng minh nội dung đúng. Chưa ghép vào bộ dựng
-hai PDF: phải kiểm độc lập từng bố cục và duyệt chuyên môn riêng.
+xác thực danh tính hoặc tự chứng minh nội dung đúng. Sau đó có thể [dựng hai PDF
+đối chiếu](vector-proofs.md); vẫn phải kiểm từng bố cục và duyệt chuyên môn.
