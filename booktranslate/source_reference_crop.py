@@ -56,6 +56,23 @@ def _empty_form(a, box):
     return locator
 
 
+def _check_description(annotation):
+    """Direct passive metadata only; never copy it into evidence."""
+    from pypdf.generic import TextStringObject
+
+    if "/Contents" not in annotation:
+        return
+    value = annotation.raw_get("/Contents")
+    message = "unsupported passive link description"
+    require(type(value) is TextStringObject and 0 < len(value) <= 4096
+            and value.isprintable() and value.strip(), message)
+    try:
+        size = len(value.get_original_bytes())
+    except Exception as exc:
+        raise ValueError(message) from exc
+    require(0 < size <= 8194, message)
+
+
 def _read_links(p, page, sha, number, w, h, allow):
     from pypdf.generic import ArrayObject, DictionaryObject, NumberObject, TextStringObject
     from pypdfium2 import raw as pdf
@@ -72,11 +89,12 @@ def _read_links(p, page, sha, number, w, h, allow):
     for i, ref in enumerate(annotations):
         annotation = _ref(ref)
         a = ref.get_object()
-        require(type(a) is DictionaryObject and set(a) ==
+        require(type(a) is DictionaryObject and set(a) - {"/Contents"} ==
                 {"/A", "/AP", "/BS", "/Border", "/H", "/Rect", "/StructParent", "/Subtype", "/Type"}
                 and _name(a, "/Type", "/Annot") and _name(a, "/Subtype", "/Link")
                 and _name(a, "/H", "/N") and _numbers(a.get("/Border"), 3) == [0, 0, 0],
                 "not a passive blank-reference link")
+        _check_description(a)
         bs = a.get("/BS")
         require(type(bs) is DictionaryObject and set(bs) == {"/Type", "/S", "/W"} and
                 _name(bs, "/Type", "/Border") and _name(bs, "/S", "/S") and

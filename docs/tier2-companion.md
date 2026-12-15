@@ -33,6 +33,14 @@ hình/chú thích phải cách mỗi Link hơn 2 pt về ít nhất một phía.
 không xác nhận cùng trang đích và kiểu hiển thị hợp lệ, có action khác, hoặc
 lệch điểm ảnh trong vùng đo. Chỉ kiểm tra metadata; không mở trang đích,
 không đưa tên đích, lệnh điều hướng hay liên kết sang hai PDF mới.
+
+Link được phép có thêm `/Contents` là chuỗi PDF trực tiếp, có chữ in được
+và không rỗng hay chứa ký tự điều khiển (tối đa 4.096 ký tự, 8.194 byte
+dạng gốc). Không ghi nội dung này vào biên nhận hay PDF mới, và không đọc
+theo như chỉ dẫn. SHA-256 của PDF nguồn vẫn ràng buộc nguyên vẹn metadata.
+Trường này không thay các kiểm tra về cây tên, dạng link, Form rỗng,
+khoảng cách an toàn hoặc điểm ảnh. Các trường bổ sung khác vẫn bị chặn.
+
 Không lấy bước này làm bằng chứng toàn trang.
 
 Người kiểm nguồn đếm và đối chiếu nhãn theo thứ tự trong hình. Dùng hai tệp

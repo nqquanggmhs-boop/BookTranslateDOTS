@@ -142,6 +142,56 @@ class ReferenceCrop(unittest.TestCase):
             build(**opts, blank_reference_links=True)
         self.assertFalse(opts["out"].exists())
 
+    def test_passive_description_is_never_carried_to_crop_evidence(self):
+        from pypdf.generic import NameObject, TextStringObject
+
+        opts = self.setup()
+        source = opts["source_pdf"]
+        base = source.read_bytes()
+        expected_pixels = capture(base, digest(base), 1, ART, 360)[0]
+        token = "Paper sample ♦ chú thích"
+
+        def edit(a, _):
+            a[NameObject("/Contents")] = TextStringObject(token)
+
+        raw = link_source(base, edit)
+        source.write_bytes(raw)
+        out = source.parent/"crop"
+        cmd = [sys.executable, "-B", "-m", "booktranslate.source_reference_crop", str(source),
+               "--expected", digest(raw), "--page", "1", "--dpi", "360", "--bbox",
+               *map(str, ART), "--out", str(out)]
+        result = subprocess.run(cmd, timeout=60, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(source.read_bytes(), raw)
+        self.assertEqual((out/"crop.png").read_bytes(), expected_pixels)
+        evidence = (out/"crop-receipt.json").read_bytes()
+        self.assertNotIn(token.encode(), evidence + result.stdout + result.stderr)
+        self.assertNotIn(b"/Contents", evidence)
+        self.assertEqual(len(decode(evidence)["outside_links"]["objects"]), 6)
+
+    def test_non_direct_or_unbounded_descriptions_hold(self):
+        from pypdf.generic import (ArrayObject, ByteStringObject, NameObject,
+                                   NumberObject, TextStringObject)
+
+        base = self.setup()["source_pdf"].read_bytes()
+        for label, value in {
+            "numeric": lambda _: NumberObject(2),
+            "array": lambda _: ArrayObject([TextStringObject("Paper")]),
+            "binary": lambda _: ByteStringObject(b"\x7f"),
+            "indirect": lambda w: w._add_object(TextStringObject("Paper")),
+            "blank": lambda _: TextStringObject(" "),
+            "control": lambda _: TextStringObject("Paper\nmodel"),
+            "bidi": lambda _: TextStringObject("Paper\u202emodel"),
+            "oversized": lambda _: TextStringObject("X" * 4097),
+            "encoded-size": lambda _: TextStringObject("🙂" * 2049),
+        }.items():
+            def edit(a, w):
+                a[NameObject("/Contents")] = value(w)
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError,
+                    "unsupported passive link description"):
+                raw = link_source(base, edit)
+                capture_blank_links(raw, digest(raw), 1, ART, 360)
+
     def test_narrow_admission_refuses_other_shapes_and_actions(self):
         from pypdf.generic import ArrayObject, DictionaryObject, NameObject as N, NumberObject as I
 
