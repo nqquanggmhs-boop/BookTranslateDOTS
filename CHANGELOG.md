@@ -4,6 +4,8 @@
 
 ### Tính năng
 
+- #26: [Bản kiểm trang bảng có dòng đầu và số trang in](docs/table-furniture.md) giữ màu nền ô, nét kẻ chung và liên kết đã đối chiếu. Chỉ áp dụng cho trang đã đo đúng phạm vi, không thay bước kiểm trực quan.
+
 - #26: Bản kiểm [liên kết chú thích dùng chung một điểm đáp](docs/table-links.md) chỉ đổi đích sau đối chiếu tên riêng, dấu và phiếu độc lập; không sao chép tác vụ hay hình trang trí của nguồn.
 
 - #26: [Liên kết chú thích bảng](docs/table-links.md) nội bộ cùng trang, có kiểm đích độc lập ở cả hai PDF; mặc định dừng trên nguồn có chú thích.
