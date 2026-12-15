@@ -249,10 +249,15 @@ def _numbers(text):
     return tokens, ambiguous
 
 
-def check_text(source: str, target: str, rules: Rules) -> list[dict]:
+def check_text(source: str, target: str, rules: Rules, *,
+               numeric_text: tuple[str, str] | None = None) -> list[dict]:
     """Check one aligned source/target segment. Warnings require reviewer action."""
     _literal(source)
     findings = check_terms(target, rules)
+    # Keep the glossary on literal text, even if adjacent script digits
+    # need a distinct view to avoid fusing an exponent with its base.
+    if numeric_text is not None:
+        source, target = numeric_text
     before, ambiguous_in = _numbers(source)
     after, ambiguous_out = _numbers(target)
     if before != after:
