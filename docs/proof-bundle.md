@@ -37,12 +37,16 @@ python -m booktranslate.proof_bundle job/project.json --layout plan.json --cover
 
 `needs_independent_reviews`: chỉ có bản thử, chưa có gói đọc. Đối chiếu `proofs/original.pdf`, `proofs/reflow.pdf` và `proofs/layout-audit.json` với bản nguồn. Người kiểm hình hoàn tất [phiếu hình](visual.md) từ `visual/visual-review.json` thành `signed-visual.json`. Một người kiểm biên tập **khác người chuẩn bị và người kiểm hình** đối chiếu `editorial/proof.html`, cảnh báo, tài liệu và thuật ngữ; lưu bản điền riêng từ `editorial/review.json` thành `signed-book.json`. Không ghi duyệt chuyên môn khi chỉ kiểm kỹ thuật.
 
+Cả hai phiếu phải giữ nguyên `bundle_scope` (SHA của phạm vi đã đối chiếu, `GLOSSARY.md`, hai PDF và bản kiểm bố cục). Nếu bất kỳ mã nào thay đổi, tạo bản thử mới và yêu cầu cả hai người kiểm lại. Không chuyển chữ ký cũ sang phiếu mới.
+
 ## 4. Kiểm lại đúng dữ liệu và nhận gói cục bộ
 
 ```sh
 python -m booktranslate.proof_bundle job/project.json --layout plan.json --coverage scope.json --expected SHA_SCOPE --font Regular.ttf --mask-reviews ink.json --editorial signed-book.json --editorial-pin SHA_BOOK --review signed-visual.json --visual-pin SHA_VISUAL --out inspected
 python -m booktranslate verify inspected/v1 --expected SHA_RECEIPT
 ```
+
+Hai băm `visual_sha256` và `editorial_sha256` trong `summary.json` chỉ đúng hai phiếu đã ghim. Để tương thích, sau khi kiểm phạm vi, lệnh tách phần lõi theo định dạng cũ vào `visual-core.json` (băm trong `visual/visual-evidence.json`) và `v1/review.json`. Bản thân biên nhận v1 không chứng minh đã duyệt phạm vi; giữ riêng cả phiếu đã ghim và băm của `summary.json`.
 
 Lệnh dựng lại hai PDF rồi kiểm lại băm, ánh xạ, thứ tự chữ có thể trích xuất, số trang thực, vị trí ảnh, kích thước và điểm ảnh trước khi ghi kết quả. `local_reviews_recorded` ghi nhận đối chiếu **trên máy**; lấy `SHA_RECEIPT` từ `v1_receipt_sha256` trong `summary.json` và giữ độc lập. PDF vẫn mang dấu bản đối chiếu, không phải gói phát hành. Lỗi trả mã khác 0; chọn thư mục mới khi chạy lại. Thay đổi bản dịch, chú giải, vùng đo hay tài nguyên thì phải tạo lại bằng chứng.
 

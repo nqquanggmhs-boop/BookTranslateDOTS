@@ -219,10 +219,7 @@ def build(project, layout, fonts, out, scope, expected, masks=None,
     form = _pinned(review, visual_pin) if signing else None
     book = _pinned(editorial, editorial_pin) if signing else None
     if signing:
-        run.require_approval(book)
         require(author == _identity(form.get("prepared_by")), "source and layout preparers differ")
-        require(_identity(book["reviewer"]) not in {author, _identity(form.get("reviewer"))},
-                "independent editorial decision required")
     with publish(out) as stage:
         proof = stage / "proofs"
         audit = render(project, layout, fonts, proof, masks)
@@ -233,17 +230,29 @@ def build(project, layout, fonts, out, scope, expected, masks=None,
             require(_identity(mask["prepared_by"]) == author,
                     "mask and layout preparers differ")
         result = _readback(proof, run, plan, mask, audit)
+        # Both reviewers sign the same reconciled scope and the actual proof bytes.
+        # Only after checking the signed envelope may v1 consume its unchanged schema.
+        binding = dict(coverage_sha256=expected, glossary_sha256=trusted["inventory"]["glossary_sha256"],
+                       original_sha256=audit["original_sha256"], reflow_sha256=audit["reflow_sha256"],
+                       audit_sha256=digest(read(proof / "layout-audit.json")))
+        core_path = core_pin = None
+        if signing:
+            for signed in (book, form):
+                require(signed.pop("bundle_scope", None) == binding, "stale bundle review scope")
+            run.require_approval(book)
+            require(_identity(book["reviewer"]) not in {author, _identity(form.get("reviewer"))},
+                    "independent editorial decision required")
+            raw = encode(form)
+            core_path, core_pin = stage / "visual-core.json", digest(raw)
+            write_files(stage, {core_path.name: raw})
         evidence = visual(project, proof / "reflow.pdf", proof / "original.pdf", stage / "visual",
-                          proof / "layout-audit.json", review, visual_pin)
+                          proof / "layout-audit.json", core_path, core_pin)
         require(assess(project).report == run.report and
                 digest(read(project.parent / "GLOSSARY.md")) == trusted["inventory"]["glossary_sha256"],
                 "project or glossary changed during checks")
-        summary = dict(schema=1, fingerprint=run.report["fingerprint"], coverage_sha256=expected,
+        summary = dict(schema=1, fingerprint=run.report["fingerprint"], **binding,
                        status="needs_independent_reviews", pages=result, segments=len(run.segments),
-                       assets=len(run.source.assets), visual_status=evidence["status"],
-                       glossary_sha256=trusted["inventory"]["glossary_sha256"],
-                       original_sha256=audit["original_sha256"], reflow_sha256=audit["reflow_sha256"],
-                       audit_sha256=digest(read(proof / "layout-audit.json")))
+                       assets=len(run.source.assets), visual_status=evidence["status"])
         if signing:
             require(evidence["status"] == "visual_evidence_recorded", "unconfirmed visual checks")
             files = release_files(run, book)
@@ -253,7 +262,13 @@ def build(project, layout, fonts, out, scope, expected, masks=None,
             summary.update(status="local_reviews_recorded", editorial_sha256=editorial_pin,
                            visual_sha256=visual_pin, v1_receipt_sha256=sha)
         else:
-            write_files(stage / "editorial", proof_files(run))
+            draft = proof_files(run)
+            draft["review.json"] = encode(dict(run.decision(), bundle_scope=binding))
+            write_files(stage / "editorial", draft)
+            candidate = stage / "visual/visual-review.json"
+            scoped = encode(dict(decode(read(candidate)), bundle_scope=binding))
+            require(len(scoped) <= 32 * 1024 * 1024, "split the visual review into smaller batches")
+            candidate.write_bytes(scoped)
         write_files(stage, {"summary.json": encode(summary)})
     return summary
 

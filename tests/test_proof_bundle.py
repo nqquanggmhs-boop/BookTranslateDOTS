@@ -220,7 +220,10 @@ class ProofBundle(unittest.TestCase):
         for key, cell in form["checks"].items():
             if key.startswith("size_rows-"):
                 cell.update(role="header" if "-r1" in key else "cell", reflow=True, original=True)
-        decision = run.decision()
+        decision = decode((self.draft / "editorial/review.json").read_bytes())
+        self.assertEqual(decision["bundle_scope"], form["bundle_scope"])
+        self.assertEqual(decision["bundle_scope"]["coverage_sha256"], self.expected)
+        self.assertEqual(decision["bundle_scope"]["glossary_sha256"], self.census["glossary_sha256"])
         decision.update(approve_book=True, reviewer="DEMO_ONLY", acknowledge=run.report["warnings"])
         visual_path, text_path = self.root / "visual.json", self.root / "editorial.json"
         self.reviews = dict(editorial=text_path, editorial_pin=save(text_path, decision),
@@ -236,7 +239,12 @@ class ProofBundle(unittest.TestCase):
         self.assertEqual(summary["status"], "local_reviews_recorded")
         self.assertEqual(summary["visual_status"], "visual_evidence_recorded")
         cli("verify", self.out / "v1", "--expected", summary["v1_receipt_sha256"])
-        expected = release_files(run, decode(rev["editorial"].read_bytes()))
+        core = decode(rev["editorial"].read_bytes())
+        core.pop("bundle_scope")
+        expected = release_files(run, core)
+        evidence = decode((self.out / "visual/visual-evidence.json").read_bytes())
+        self.assertEqual(evidence["review_sha256"], digest((self.out / "visual-core.json").read_bytes()))
+        self.assertEqual(summary["visual_sha256"], rev["visual_pin"])
         for name, data in expected.items():
             self.assertEqual((self.out / "v1" / name).read_bytes(), data)
         for mode in ("original", "reflow"):
@@ -245,6 +253,30 @@ class ProofBundle(unittest.TestCase):
         (self.out / "v1/reader.html").write_bytes(b"modified")
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             verify(self.out / "v1", summary["v1_receipt_sha256"])
+
+    def test_renewed_census_rejects_old_reviews(self):
+        run = self.prepare()
+        (self.work / "GLOSSARY.md").write_bytes("Paper = tờ giấy mới\n".encode())
+        renewed = coverage(run, self.project, self.plan)
+        self.assertNotEqual(renewed["glossary_sha256"], self.census["glossary_sha256"])
+        self.params["expected"] = save(self.scope, dict(self.attested, inventory=renewed))
+        with self.assertRaisesRegex(ValueError, "stale bundle"):
+            build(**self.params, **self.reviews, out=self.out)
+        self.assertFalse(self.out.exists())
+        fresh = self.root / "renewed"
+        build(**self.params, out=fresh)
+        new = dict(self.reviews)
+        for key, pin, template in (("editorial", "editorial_pin", "editorial/review.json"),
+                                   ("review", "visual_pin", "visual/visual-review.json")):
+            data = decode(self.reviews[key].read_bytes())
+            data["bundle_scope"] = decode((fresh / template).read_bytes())["bundle_scope"]
+            new[key] = self.root / (key + "-renewed.json")
+            new[pin] = save(new[key], data)
+            mixed = dict(self.reviews, **{key: new[key], pin: new[pin]})
+            with self.subTest(only_renewed=key), self.assertRaisesRegex(ValueError, "stale bundle"):
+                build(**self.params, **mixed, out=self.out)
+            self.assertFalse(self.out.exists())
+        self.assertEqual(build(**self.params, **new, out=self.out)["status"], "local_reviews_recorded")
 
     def test_independent_review_or_hold(self):
         self.prepare()
