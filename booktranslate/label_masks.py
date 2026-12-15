@@ -5,6 +5,7 @@ import argparse
 from io import BytesIO
 from pathlib import Path
 from struct import pack
+import re
 import sys
 import unicodedata
 
@@ -13,6 +14,20 @@ from .proof_layout import _reserve
 from .render_proofs import _clean_art, _dependencies, _font_names, _identity, _markup
 from .storage import decode, digest, encode, fields, identifier, publish, read, require, write_files
 from .visual import _retention
+
+
+# Do not blanket-NFKC-fold marks: super/subscript placement is meaningful.
+# Only ASCII hyphens clearly joining words are punctuation instead of signs.
+_MARK_WIDTH = str.maketrans("＜＞＝！＋", "<>=!+")
+_MARK_ALIAS = {">=": "≥", "<=": "≤", "!=": "≠", "~": "≈", "−": "-", "－": "-"}
+_MARK = re.compile(r">=|<=|!=|[<>=≤≥≠≈~≡≢≃≄≅≇≮≯±∓+−－⁺⁻⁼₊₋₌×÷]"
+                   r"|(?<![^\W\d_]{2})-|-(?![^\W\d_]{2})")
+_TAG_LIKE = re.compile(r"</?[A-Za-z][^<>\n]*>|<[!?]")
+
+
+def _visual_marks(value):
+    text = unicodedata.normalize("NFC", value).translate(_MARK_WIDTH)
+    return [_MARK_ALIAS.get(mark, mark) for mark in _MARK.findall(text)]
 
 
 def _orientation(item):
@@ -89,9 +104,11 @@ def _text_patch(label, info, background, font_data, names):
     uid = label["id"]
     text = unicodedata.normalize("NFC", label["vi"])
     lines = text.split("\n")
-    require(SPLIT not in text and not any(c in text for c in "<>\r\t") and
+    require(SPLIT not in text and not _TAG_LIKE.search(text) and not any(c in text for c in "\r\t") and
             1 <= len(lines) <= 8 and all(line.strip() and len(line) <= 256 for line in lines),
             f"{uid}: plain lines only")
+    require(_visual_marks(label["text"]) == _visual_marks(text),
+            f"{uid}: changed visual symbols or signs")
     _retention(label, uid)
     _markup(text, names, uid)  # reject missing glyphs rather than print placeholders
     font = ImageFont.truetype(BytesIO(font_data), size=info["font_px"])

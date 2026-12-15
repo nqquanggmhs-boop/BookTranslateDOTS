@@ -8,10 +8,11 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import unicodedata
 import unittest
 
 from booktranslate.import_gmhs import import_batch
-from booktranslate.label_masks import _measure, _orientation, check, main, preview
+from booktranslate.label_masks import _measure, _orientation, _visual_marks, check, main, preview
 from booktranslate.storage import decode, digest, encode
 
 FONT = Path(os.environ.get("MEDLOOM_TEST_FONT", "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"))
@@ -42,6 +43,15 @@ class Mapping(unittest.TestCase):
                 _orientation(axis)
         self.assertEqual(_orientation(dict(dir=[0.0, 1.0], angle=-90)), 270)
 
+    def test_marks_use_exact_order_and_explicit_aliases(self):
+        self.assertEqual(_visual_marks("≥ X <= Y != Z ≈ X−Y W- X+"),
+                         ["≥", "≤", "≠", "≈", "-", "-", "+"])
+        self.assertEqual(_visual_marks("X >= Y ＜＝ Z ！＝ W ~ V ＋ X－"),
+                         ["≥", "≤", "≠", "≈", "+", "-"])
+        self.assertEqual(_visual_marks("Cross-section, mid-range, Mặt cắt"), [])
+        self.assertEqual(_visual_marks("X⁺ X₋ X⁼"), ["⁺", "₋", "⁼"])
+        self.assertEqual(_visual_marks("X-Y 5-10"), ["-", "-"])
+
     def test_mask_must_bind_to_original_measurement(self):
         batch, _ = objects()
         unit = batch["units"][0]
@@ -56,9 +66,11 @@ class Mapping(unittest.TestCase):
                 _measure(label, side, [], [10, 10, 250, 130], 5, 5)
 
 
-def make_project(root, marker="none", edit=None):
-    from PIL import Image, ImageDraw
+def make_project(root, marker="none", edit=None, source_text=None):
+    from PIL import Image, ImageDraw, ImageFont
     batch, layout = objects()
+    if source_text is not None:
+        batch["units"][0]["tier1_axis_candidates"][0]["text_en"] = source_text
     if edit:
         edit(batch["units"][0]["tier1_axis_vi"][0])
     assets = root / "images"
@@ -73,7 +85,7 @@ def make_project(root, marker="none", edit=None):
         glyph = Image.new("RGB", (170, 35), "white")
         paint = ImageDraw.Draw(glyph)
         paint.fontmode = "1"
-        paint.text((1, 2), candidate["text_en"], font_size=22, fill="black")
+        paint.text((1, 2), candidate["text_en"], font=ImageFont.truetype(str(FONT), 20), fill="black")
         dx, dy = candidate["dir"]
         image.paste(glyph.rotate(-dy * 90, expand=True), {
             (0, -1): (95, 150), (0, 1): (1010, 180), (1, 0): (480, 270)}[(dx, dy)])
@@ -182,6 +194,7 @@ class Plate(unittest.TestCase):
             ("overflow", "none", {"text_vi": "Nội dung " * 40}),
             ("blank", "none", {"text_vi": "Mặt\n\ntrước"}),
             ("units", "none", {"text_vi": "Mặt trước °F"}),
+            ("tag", "none", {"text_vi": "Mặt trước <link href='no'>"}),
         ]:
             with self.subTest(label=label):
                 root = self.root / label
@@ -192,3 +205,65 @@ class Plate(unittest.TestCase):
                                    "--out", str(self.folder)])
                 self.assertEqual(status, 2)
                 self.assertFalse(self.folder.exists())
+
+    def test_cli_comparisons_and_attached_signs_before_preview_or_review(self):
+        cases = [
+            ("Limit ≥ (cm)", "Ngưỡng\n≤ (cm)"),
+            ("Limit ≥ (cm)", "Ngưỡng\n(cm)"),
+            ("Model X+", "Mẫu X−"),
+            ("Model X−", "Mẫu X"),
+            ("Limit = (cm)", "Ngưỡng\n≠ (cm)"),
+            ("Limit (cm)", "Ngưỡng\n≥ (cm)"),
+            ("Model X−Y", "Mẫu X+Y"),
+            ("Model X⁺", "Mẫu X₊"),
+            ("Model ≥ X ≠ Y", "Mẫu ≠ X ≥ Y"),
+        ]
+        for idx, (en, vi) in enumerate(cases):
+            with self.subTest(en=en, vi=vi):
+                root = self.root / f"symbols-{idx}"
+                root.mkdir()
+                project = make_project(root, edit=lambda target: target.update(text_vi=vi),
+                                       source_text=en)
+                args = [sys.executable, "-B", "-m", "booktranslate.label_masks", str(project),
+                        "--figure", "model", "--font", str(FONT)]
+                trial, receipt = root / "trial", root / "record"
+                stopped = subprocess.run(args + ["--out", str(trial)], capture_output=True)
+                self.assertEqual(stopped.returncode, 2, stopped.stdout + stopped.stderr)
+                self.assertFalse(trial.exists())
+                # Both CLI modes must stop when regenerating the invalid content,
+                # even if presented with an existing independent review packet.
+                signed = self.root / "prior-review.json"
+                signed.write_bytes(encode(dict(prepared_by="Maker", reviewer="Reviewer")))
+                stopped = subprocess.run(args + ["--out", str(receipt), "--preview", str(trial),
+                                                "--review", str(signed)], capture_output=True)
+                self.assertEqual(stopped.returncode, 2, stopped.stdout + stopped.stderr)
+                self.assertIn(b"visual symbol", stopped.stderr)
+                self.assertFalse(receipt.exists())
+
+    def test_cli_preserves_aliases_and_nfd(self):
+        for idx, (en, vi) in enumerate([
+            ("Limit ≥ (cm)", "Ngưỡng\n>= (cm)"),
+            ("Limit <= (cm)", "Ngưỡng\n≤ (cm)"),
+            ("Limit != (cm)", "Ngưỡng\n≠ (cm)"),
+            ("Model X-", "Mẫu X−"),
+            ("Cross-section", "Mặt cắt"),
+        ]):
+            with self.subTest(en=en, vi=vi):
+                root = self.root / f"alias-{idx}"
+                root.mkdir()
+                project = make_project(root, edit=lambda target: target.update(
+                    text_vi=unicodedata.normalize("NFD", vi)), source_text=en)
+                args = [sys.executable, "-B", "-m", "booktranslate.label_masks", str(project),
+                        "--figure", "model", "--font", str(FONT)]
+                trial, receipt, signed = root / "trial", root / "record", root / "reviewed.json"
+                stopped = subprocess.run(args + ["--out", str(trial)], capture_output=True)
+                self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+                form = decode((trial/"review.json").read_bytes())
+                form.update(prepared_by="Maker", reviewer="Reviewer")
+                for item in form["labels"].values():
+                    item.update(ink_only=True, direction_and_text_checked=True)
+                signed.write_bytes(encode(form))
+                stopped = subprocess.run(args + ["--out", str(receipt), "--preview", str(trial),
+                                                "--review", str(signed)], capture_output=True)
+                self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+                self.assertTrue((receipt / "mask-receipt.json").is_file())

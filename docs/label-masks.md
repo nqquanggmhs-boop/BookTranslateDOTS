@@ -51,6 +51,13 @@ python -m booktranslate.label_masks ../paper/project.json --figure model --font 
   và viền sạch. Chặn vùng màu, hướng chéo, kiểu phức tạp, mặt nạ nhiều
   dải, nền chuyển sắc, ảnh không tách chữ an toàn. Chỉ kiểm được nhãn đã
   có trong danh mục; không dùng OCR suy đoán phần thiếu.
+- So khớp thứ tự và số lượng dấu so sánh, dấu bằng và dấu đại số,
+  kể cả khi không đứng cạnh chữ số (ví dụ `≥`, `≠`, `X+`, `X−`).
+  Chấp nhận các cách viết tương đương rõ ràng (`>=`/`≥`, `<=`/`≤`,
+  `!=`/`≠`, dấu trừ ASCII/Unicode); không đánh đồng chỉ số trên và dưới.
+  Dấu gạch nối ASCII nối từ thông thường không được coi là dấu trừ.
+  Máy không xác định được dấu gắn với đại lượng nào: người kiểm vẫn phải
+  đối chiếu ý nghĩa, số và đơn vị dựa trên hình gốc.
 - Dấu băm ràng buộc dự án, metadata, TTF, ảnh nguồn/ứng viên và từng ô
   cùng kích thước, hướng, văn bản. Kiểm không đổi bất cứ pixel nào ở
   ngoài các ô. Phải xem lại trên máy tin cậy nếu nguồn, phông, nội dung,
