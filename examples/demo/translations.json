@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "source_fingerprint": "f7b31245f0c5831d28a5ab3578685a377f10810b7d76d59ca1569136e344f9ea",
+  "units": [
+    {
+      "en": "A paper model",
+      "source_sha256": "f5daf394438ece0fe771bd52ff31da3dbb3462bb551c67b3ca2792ccb17ff0ac",
+      "uid": "a1",
+      "vi": "Mô hình giấy"
+    },
+    {
+      "en": "The blue marker points to the left.",
+      "source_sha256": "c88d25b3d5876d12aae541ff8527fb05cc0872ac7b84572e14296b0f18ec2ec9",
+      "uid": "a2",
+      "vi": "Dấu xanh chỉ về bên trái."
+    },
+    {
+      "en": "<em>Each strip</em> measures 12.5 cm.",
+      "source_sha256": "341c4e6748bce710c61b27d2d2a4eaa33922cef24a8b930f6f673a22aad216c6",
+      "uid": "a3",
+      "vi": "<em>Mỗi dải</em> dài 12,5 cm."
+    },
+    {
+      "en": "Read the caption first, then compare the labels.",
+      "source_sha256": "4ba223b0de39e1711bd7fc534001ef33d122079c4b51964bcc91401699606401",
+      "uid": "a4",
+      "vi": "Đọc chú thích trước,||SPLIT||sau đó đối chiếu các nhãn."
+    },
+    {
+      "en": "Direction",
+      "source_sha256": "9c8a9579abe55bdc8a7b97031705e2738d912de38a35262863d8f47e05d3d641",
+      "uid": "a5",
+      "vi": "Hướng"
+    },
+    {
+      "en": "Length",
+      "source_sha256": "adc95605a1b30c73959fbaf21e60f9723efe855c482fa336a957924d4ea0a08b",
+      "uid": "a6",
+      "vi": "Chiều dài"
+    },
+    {
+      "en": "North",
+      "source_sha256": "43f853bbb592860098a76140c1770ee2add66f4720453d64dcf225178e238e57",
+      "uid": "a7",
+      "vi": "Bắc"
+    },
+    {
+      "en": "12.5 cm",
+      "source_sha256": "5bf337a7bf1770904adc49b3962e675ef0d13529b2240c58a25e11199472c278",
+      "uid": "a8",
+      "vi": "12,5 cm"
+    },
+    {
+      "en": "Check the shapes",
+      "source_sha256": "acc86b9eb5c0e72dc0ca42fb1560d3e986289aa1bda5720339e5a7e9427ec5fd",
+      "uid": "b1",
+      "vi": "Đối chiếu hình dạng"
+    },
+    {
+      "en": "A circular tile marks the origin.",
+      "source_sha256": "54b786e9bb975ca6b030c11d8e075a1d602248fe7f62066168e6ffdcd1a0d264",
+      "uid": "b2",
+      "vi": "Mảnh tròn đánh dấu điểm mốc."
+    },
+    {
+      "en": "Synthetic paper-model example, 2026.",
+      "source_sha256": "d6215ae4c827be3d35debd2c458440f1ac17e26bad3f57e4d5f5a9d6810a6d51",
+      "uid": "b3",
+      "vi": "Synthetic paper-model example, 2026."
+    }
+  ]
+}

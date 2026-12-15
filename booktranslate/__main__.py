@@ -1,0 +1,85 @@
+"""Run with python -m booktranslate; no services, keys or global configuration."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from . import __version__
+from .adapters import initialize
+from .export import proof_files, release_files, verify
+from .pipeline import assess, prepare
+from .storage import decode, digest, publish, read, write_files
+
+
+def parser() -> argparse.ArgumentParser:
+    cli = argparse.ArgumentParser(prog="python -m booktranslate", description=__doc__)
+    cli.add_argument("--version", action="version", version=__version__)
+    commands = cli.add_subparsers(dest="cmd", required=True)
+    for name, help_text in [
+        ("init", "convert one Luka Markdown, GMHS batch or text PDF to a local project"),
+        ("prepare", "write a translation packet from project sources"),
+        ("check", "write a bilingual proof, QA report and pending review"),
+        ("release", "recheck and export only an approved snapshot"),
+        ("verify", "verify release inventory and hashes"),
+    ]:
+        sub = commands.add_parser(name, help=help_text)
+        sub.add_argument("path", type=Path, help="input file, project.json, or release directory")
+        if name != "verify":
+            sub.add_argument("--out", type=Path, required=True, help="fresh output directory")
+        else:
+            sub.add_argument("--expected", help="trusted SHA256 of receipt.json")
+        if name == "init":
+            sub.add_argument("--format", required=True, choices=["luka", "gmhs", "pdf"])
+            for field in ("book", "chapter", "title"):
+                sub.add_argument("--" + field, required=True)
+            sub.add_argument("--first", type=int)
+            sub.add_argument("--last", type=int)
+            sub.add_argument("--assets", type=Path)
+        elif name == "release":
+            sub.add_argument("--review", type=Path, required=True, help="completed review.json")
+    return cli
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    result = {"action": args.cmd}
+    code = 0
+    try:
+        if args.cmd == "init":
+            initialize(args.path, args.out, args.format, args.book, args.chapter,
+                       args.title, args.first, args.last, args.assets)
+            result.update(status="needs_local_rules_and_translation")
+        elif args.cmd == "verify":
+            result.update(status="verified", receipt_sha256=verify(args.path, args.expected))
+        elif args.cmd == "prepare":
+            packet = prepare(args.path)
+            with publish(args.out) as temp:
+                write_files(temp, packet)
+            result.update(status="prepared")
+        else:
+            run = assess(args.path)
+            result.update({k: run.report[k] for k in (
+                "chapters", "pages", "segments", "assets", "rule_groups", "study_items",
+                "errors", "warnings", "fingerprint")})
+            if args.cmd == "check":
+                files = proof_files(run)
+                result.update(status="blocked" if run.blocked else "needs_review")
+                code = 1 if run.blocked else 0
+            else:
+                files = release_files(run, decode(read(args.review)))
+                result.update(status="released", receipt_sha256=digest(files["receipt.json"]))
+            with publish(args.out) as temp:
+                write_files(temp, files)
+                if args.cmd == "release":
+                    verify(temp, result["receipt_sha256"])
+    except (ValueError, OSError, RecursionError, OverflowError) as exc:
+        print(f"booktranslate: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, sort_keys=True))
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

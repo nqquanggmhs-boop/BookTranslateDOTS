@@ -1,0 +1,332 @@
+"""Regression tests through the same CLI boundary documented in the README."""
+from __future__ import annotations
+
+import contextlib
+from copy import deepcopy
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from booktranslate.__main__ import main
+from booktranslate.export import release_files
+from booktranslate.pipeline import assess, load_project
+from booktranslate.storage import digest, encode, publish
+from booktranslate.study import _whole_quote
+from tests.test_intake import tiny_png
+
+ROOT = Path(__file__).resolve().parents[1]
+DEMO = ROOT / "examples" / "demo"
+
+
+def obj(path):
+    return json.loads(path.read_bytes())
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name).resolve()
+        self.directory = self.temp / "project"
+        shutil.copytree(DEMO, self.directory)
+        self.path = self.directory / "project.json"
+        self.approval = self.directory / "review.json"
+        self.drafts = self.directory / "drafts.json"
+        self.translations = self.directory / "translations.json"
+        self.out = self.temp / "out"
+
+    def cli(self, *args, code=0):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            rc = main(list(map(str, args)))
+        self.assertEqual(rc, code, f"{args}: {stderr.getvalue()}")
+        if code == 2:
+            self.assertIn("booktranslate:", stderr.getvalue())
+            return stderr.getvalue()
+        return json.loads(stdout.getvalue())
+
+    def decide(self):
+        run = assess(self.path)
+        result = run.decision()
+        result.update(approve_book=True, approve_study=bool(run.items),
+                      reviewer="TEST_ONLY", acknowledge=run.report["warnings"])
+        return result
+
+    def test_enter_through_module_then_verify_pinned_release(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-S", "-m", "booktranslate", "release", str(self.path),
+             "--review", str(self.approval), "--out", str(self.out)],
+            capture_output=True, check=True, cwd=ROOT, timeout=30)
+        info = json.loads(result.stdout)
+        self.assertEqual((info["chapters"], info["pages"], info["segments"], info["study_items"]),
+                         (2, 4, 11, 3))
+        sha = info["receipt_sha256"]
+        self.cli("verify", self.out, "--expected", sha)
+        self.cli("verify", self.out, "--expected", "0" * 64, code=2)
+        self.assertNotIn("rules.json", obj(self.out / "receipt.json")["files"])
+        for kind in ("mcq", "flashcard", "cloze"):
+            card = obj(self.out / f"study/{kind}.json")["items"][0]
+            self.assertEqual(card["source"]["chapter"], "first")
+            self.assertEqual(card["source"]["page"], 1)
+            self.assertEqual(card["source"]["id"], "a2")
+            self.assertEqual(len(card["source"]["source_sha256"]), 64)
+            if kind == "cloze":
+                self.assertIn("{{c1::bên trái}}", card["text"])
+            if kind == "flashcard":
+                self.assertEqual(card["back"], card["evidence"])
+        book = obj(self.out / "book.json")
+        self.assertIn("||SPLIT||", book["segments"][3]["vi"])
+        self.assertNotIn("||SPLIT||", book["segments"][3]["translation"])
+        self.assertEqual(book["segments"][7]["col"], 2)
+        self.assertEqual(book["segments"][7]["row"], 2)
+
+    def test_deterministic_no_network_no_silent_approval(self):
+        with patch("socket.socket", side_effect=AssertionError("network attempted")):
+            other = self.temp / "other"
+            self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+            self.cli("release", self.path, "--review", self.approval, "--out", other)
+            self.assertEqual(obj(self.out / "receipt.json"), obj(other / "receipt.json"))
+            self.cli("check", self.path, "--out", self.temp / "proof")
+        self.assertFalse(obj(self.temp / "proof/review.json")["approve_book"])
+
+    def test_prepare_without_rules_returns_blank_targets_except_references(self):
+        for file in (self.translations, self.directory / "rules.json", self.drafts):
+            file.unlink()
+        self.cli("prepare", self.path, "--out", self.out)
+        units = obj(self.out / "translations.json")["units"]
+        self.assertEqual([u["vi"] for u in units[:-1]], [""] * 10)
+        self.assertEqual(units[-1]["vi"], units[-1]["en"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         ["segments.json", "translations.json"])
+        self.cli("check", self.path, "--out", self.temp / "proof", code=2)
+
+    def test_check_pending_and_warning_gate(self):
+        meta = self.cli("check", self.path, "--out", self.out)
+        self.assertEqual(meta["status"], "needs_review")
+        self.assertTrue(meta["warnings"])
+        self.assertIn("F00001", (self.out / "proof.html").read_text(encoding="utf8"))
+        run = assess(self.path)
+        good = obj(self.approval)
+        for key, bad in [
+            ("reviewer", ""), ("reviewer", "  "), ("reviewer", "\u200b"),
+            ("reviewer", "."), ("fingerprint", "fake"),
+            ("approve_study", False), ("approve_book", 1), ("approve_book", False),
+            ("acknowledge", []), ("acknowledge", ["F00001", "F00001"]),
+            ("acknowledge", ["wrong"]), ("schema", True), ("unrecognized", True),
+        ]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                run.require_approval({**good, key: bad})
+        for key in good:
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                run.require_approval({k: v for k, v in good.items() if k != key})
+
+    def test_stale_decision_after_rules_or_drafts_or_translation_edit(self):
+        for path in [self.drafts, self.translations, self.directory / "rules.json"]:
+            raw = path.read_bytes()
+            path.write_bytes(raw + b"\n")
+            self.cli("release", self.path, "--review", self.approval, "--out", self.out, code=2)
+            self.assertFalse(self.out.exists())
+            path.write_bytes(raw)
+        cfg = obj(self.path)
+        cfg.update(expected_rule_groups=99)
+        self.path.write_bytes(encode(cfg))
+        self.cli("check", self.path, "--out", self.out, code=2)
+
+    def test_hard_findings_cannot_be_waived(self):
+        original = obj(self.translations)
+        for index, replacement, code in [
+            (2, "<em>Mỗi dải</em> dài 12,5 kg.", "numeric_mismatch"),
+            (2, "Mỗi dải dài 12,5 cm.", "inline_tags"),
+            (2, "<em>Mỗi dải</sub> dài 12,5 cm.", "inline_tags"),
+            (2, "<em>Mỗi dải dài 12,5 cm.", "inline_tags"),
+            (3, "Đã xóa ngắt cột.", "split"),
+            (3, "Đã ngắt.||SPLIT||", "split"),
+            (4, "Thuật ngữ cấm thử nghiệm", "hard_forbidden"),
+            (4, "Ký hiệu cũ thử nghiệm", "hard_forbidden"),
+            (7, "120,5 cm", "numeric_mismatch"),
+            (10, "Changed citation", "changed_reference"),
+        ]:
+            mutated = deepcopy(original)
+            mutated["units"][index]["vi"] = replacement
+            self.translations.write_bytes(encode(mutated))
+            run = assess(self.path)
+            with self.subTest(code=code):
+                self.assertTrue(run.blocked)
+                self.assertIn(code, [f["code"] for f in run.report["findings"]])
+                with self.assertRaisesRegex(ValueError, "QA failed"):
+                    release_files(run, self.decide())
+        meta = self.cli("check", self.path, "--out", self.out, code=1)
+        self.assertEqual(meta["status"], "blocked")
+        self.assertFalse((self.out / "book.json").exists())
+
+    def test_missing_extra_duplicate_reordered_stale_units_fail(self):
+        raw = obj(self.translations)
+        units = raw["units"]
+        for replacement in [units[1:], [*units, units[-1]], list(reversed(units)),
+                            [units[0], *units[:-1]],
+                            *[[{**units[0], k: v}, *units[1:]] for k, v in
+                              [("source_sha256", ""), ("en", "stale"), ("vi", " "),
+                               ("uid", "x"), ("vi", None), ("vi", True)]]]:
+            self.translations.write_bytes(encode({**raw, "units": replacement}))
+            with self.assertRaises(ValueError):
+                assess(self.path)
+        self.translations.write_bytes(encode(raw))
+        path = self.directory / "source.json"
+        path.write_bytes(path.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "regenerate"):
+            assess(self.path)
+
+    def test_refuse_malformed_or_ungrounded_study_data(self):
+        data = obj(self.drafts)
+        question, flash, cloze = data["items"]
+        for items in [
+            [], [question, question], [flash, {**flash, "id": "F2"}],
+            [{**flash, "evidence": "Not in source"}],
+            [{**question, "answer": True}], [{**question, "answer": 1}],
+            [{**question, "options": question["options"][:-1]}],
+            [{**question, "options": question["options"][:2] * 2}],
+            [{**cloze, "hide": "unknown"}], [{**cloze, "hide": cloze["evidence"]}],
+            [{**cloze, "type": "ai"}], [{**flash, "segment_id": "missing"}],
+            [{**flash, "back": "unverified"}],
+            [{**flash, "segment_id": "b3", "evidence": "Synthetic"}],
+        ]:
+            self.drafts.write_bytes(encode({**data, "items": items}))
+            with self.subTest(items=items), self.assertRaises(ValueError):
+                assess(self.path)
+        question["options"][0]["rationale"] = "Thuật ngữ cấm thử nghiệm"
+        self.drafts.write_bytes(encode(data))
+        self.assertTrue(assess(self.path).blocked)
+
+    def test_book_only_no_study_file_or_claim_of_study_approval(self):
+        cfg = obj(self.path)
+        del cfg["study"]
+        self.path.write_bytes(encode(cfg))
+        self.approval.write_bytes(encode(self.decide()))
+        self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+        self.assertFalse((self.out / "study").exists())
+        self.assertFalse(obj(self.approval)["approve_study"])
+
+    def test_output_directory_immutable_and_partial_write_rollback(self):
+        self.out.mkdir()
+        sentinel = self.out / "do-not-replace"
+        sentinel.write_bytes(b"prior")
+        self.cli("release", self.path, "--review", self.approval, "--out", self.out, code=2)
+        self.assertEqual([sentinel], list(self.out.iterdir()))
+        with self.assertRaisesRegex(OSError, "disk"):
+            with publish(self.temp / "aborted") as temp:
+                (temp / "partial").write_bytes(b"x")
+                raise OSError("disk")
+        self.assertFalse((self.temp / "aborted").exists())
+        self.assertFalse(list(self.temp.glob(".booktranslate-*")))
+
+    def test_receipt_blocks_changed_missing_and_spurious_files(self):
+        self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+        extra = self.out / "unexpected.txt"
+        extra.write_bytes(b"x")
+        self.cli("verify", self.out, code=2)
+        extra.unlink()
+        reader = self.out / "reader.html"
+        reader.write_bytes(b"changed")
+        self.cli("verify", self.out, code=2)
+        reader.unlink()
+        self.cli("verify", self.out, code=2)
+
+    def test_unknown_fields_unsafe_paths_duplicate_keys_nonfinite_fail(self):
+        valid = obj(self.path)
+        for bad in ["../rules.json", "X:/rules.json", r"C:\data\rules.json",
+                    "/tmp/rules.json", "COM1.json", "NUL.json", "source.json",
+                    "https://host/rules.json", "rules.json:secret", None, []]:
+            self.path.write_bytes(encode({**valid, "rules": bad}))
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                load_project(self.path)
+        for raw in [b'{"schema":1,"schema":2}', b'{"val":1e1000}', b'{"val":NaN}',
+                    b'[]', b'{"book":"\\ud800"}', encode({**valid, "api_url": "example"}),
+                    encode({**valid, "translations": "segments.json"})]:
+            self.path.write_bytes(raw)
+            self.cli("check", self.path, "--out", self.out, code=2)
+            self.assertFalse(self.out.exists())
+
+    def test_html_inert_and_original_asset_required_for_review(self):
+        p = self.directory / "source.json"
+        data = obj(p)
+        s = data["chapters"][1]["segments"][1]
+        s["asset"] = "assets/figure.png"
+        p.write_bytes(encode(data))
+        assets = self.directory / "assets"
+        assets.mkdir()
+        png = assets / "figure.png"
+        png.write_bytes(tiny_png())
+        old = obj(self.translations)["units"]
+        vals = {u["uid"]: u["vi"] for u in old}
+        vals["b2"] = '<script>alert("test")</script><img src="https://example.invalid/">'
+        self.translations.write_bytes(encode(load_project(self.path).packet(vals)))
+        self.approval.write_bytes(encode(self.decide()))
+        self.cli("release", self.path, "--review", self.approval, "--out", self.out)
+        html = (self.out / "reader.html").read_text(encoding="utf8")
+        self.assertNotIn("<script>", html)
+        self.assertNotIn('<img src="https', html)
+        self.assertIn("&lt;script&gt;", html)
+        self.assertIn('src="assets/figure.png"', html)
+        self.assertEqual(digest((self.out / s["asset"]).read_bytes()), digest(png.read_bytes()))
+        # Byte change preserving the minimal signature is enough to invalidate the packet.
+        png.write_bytes(tiny_png().replace(b"IDAT", b"idat"))
+        with self.assertRaisesRegex(ValueError, "regenerate"):
+            assess(self.path)
+
+    def test_partial_numeric_quotes_are_not_provenance(self):
+        data = obj(self.drafts)
+        question, flash, cloze = data["items"]
+        question["options"][1]["text"] = "2,5 cm"
+        for candidate in [{**question, "evidence": "12,5 cm"},
+                          {**flash, "evidence": "2,5 cm"},
+                          {**flash, "evidence": "5 cm"},
+                          {**flash, "evidence": "12"},
+                          {**cloze, "evidence": "12,5 cm", "hide": "2,5 cm"}]:
+            candidate["segment_id"] = "a8"
+            self.drafts.write_bytes(encode({"schema": 1, "items": [candidate]}))
+            with self.subTest(kind=candidate["type"]), self.assertRaises(ValueError):
+                assess(self.path)
+
+    def test_numeric_evidence_cannot_truncate_compound_units_or_ranges(self):
+        for whole, excerpt in [
+            ("10 mg/kg/min", "10 mg/kg"), ("12 cm/kg", "12 cm"),
+            ("20–30 mg", "30 mg"), ("12,5 cm", "12,5 cm "), ("20–30 mg", "20"), ("5 mg%", "5 mg"),
+            ("1.25 cm", ".25 cm"), ("≤26", "26"), ("5 – 6 cm", "6 cm"),
+        ]:
+            with self.subTest(whole=whole, excerpt=excerpt):
+                self.assertFalse(_whole_quote(whole, excerpt))
+                self.assertTrue(_whole_quote(whole, whole))
+
+    def test_cli_init_luka_and_full_manifest_digest(self):
+        md = self.temp / "chapter.md"
+        md.write_text("<!-- p:1 -->Hello<!-- /p:1 -->", encoding="utf-8")
+        self.cli("init", md, "--format", "luka", "--book", "demo", "--chapter", "ch",
+                 "--title", "One", "--out", self.out)
+        project = self.out / "project.json"
+        source = self.out / "source.json"
+        data = obj(source)
+        data["luka_manifest"] = "assets/manifest.json"
+        data["chapters"][0]["segments"].append(
+            dict(id="f1", page=1, kind="caption", figure="fig_p1_1.png"))
+        source.write_bytes(encode(data))
+        assets = self.out / "assets"
+        assets.mkdir()
+        (assets / "fig_p1_1.png").write_bytes(tiny_png())
+        manifest = assets / "manifest.json"
+        manifest.write_bytes(encode(dict(total_pages=1, figures=[
+            dict(file="fig_p1_1.png", page=1, box=[0, 0, 1, 1], caption="A blue tile")])))
+        (self.out / "glossary_rules.json").write_bytes((DEMO / "rules.json").read_bytes())
+        packet = load_project(project).packet({"ch-p1": "Hello", "f1": "Ô xanh"})
+        (self.out / "translations.json").write_bytes(encode(packet))
+        run = assess(project)
+        self.assertIn("unchanged", [i["code"] for i in run.report["findings"]])
+        self.assertEqual(run.segments[1]["bbox_space"], "normalized")
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "regenerate"):
+            assess(project)

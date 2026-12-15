@@ -1,0 +1,17 @@
+{
+  "traps": [
+    {
+      "hard_forbidden": [
+        "thuật ngữ cấm thử nghiệm"
+      ],
+      "context_warn": [
+        "điểm mốc"
+      ]
+    },
+    {
+      "forbidden": [
+        "ký hiệu cũ thử nghiệm"
+      ]
+    }
+  ]
+}

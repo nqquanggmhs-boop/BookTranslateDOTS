@@ -1,12 +1,62 @@
 # BookTranslateDOTS
 
-Kho phát triển riêng cho quy trình dịch sách y khoa Anh → Việt và biên soạn học liệu. Thiết kế kế thừa cách chia chương, trang và quản lý tài nguyên của Luka-Loop cùng nguyên tắc một bản dịch dùng chung, kiểm thuật ngữ và truy xuất nguồn của GMHS.
+**Một bản dịch, hai đầu ra:** bản đọc HTML ngoại tuyến và học liệu có thể truy ngược tới từng đoạn. Công cụ nhận Markdown chia trang hoặc manifest hình của Luka-Loop, lô JSON của GMHS, hoặc một khoảng trang PDF có lớp chữ. Mọi đầu vào đi qua cùng một quy trình kiểm tra và duyệt.
 
-## Ranh giới dữ liệu
+Bản 0.1 **không tự gọi AI, không gửi sách đi đâu và không tự sinh câu hỏi y khoa**. Người dịch hoặc công cụ cục bộ điền bản dịch; người biên soạn nhập học liệu nháp. Chưa phải công cụ kiểm chứng nội dung lâm sàng.
 
-- Chỉ đưa mã nguồn, kiểm thử và ví dụ tổng hợp vào kho này.
-- Luôn để sách, glossary thật, bản dịch, bộ câu hỏi và khóa bí mật ngoài Git.
-- Không tự động gọi dịch vụ dịch, tải thư mục Drive hoặc đồng bộ với kho ứng dụng.
-- Nội dung y khoa phải được đối chiếu với nguồn và duyệt trước khi sử dụng.
+## Chạy thử ngay
 
-Đây là mốc khởi tạo. Phần triển khai sẽ được kiểm tra trên nhánh riêng.
+Tại thư mục gốc của nhánh này, dùng Python 3.11+ (đã thử 3.12). Không cần cài thư viện cho ví dụ. Trên Windows có thể thay `python` bằng `py -3.12`.
+
+```sh
+python -m booktranslate check examples/demo/project.json --out work/proof
+python -m booktranslate release examples/demo/project.json --review examples/demo/review.json --out work/release
+python -m booktranslate verify work/release
+```
+
+1. Mở **`work/proof/proof.html`** để đối chiếu hai cột, tìm cảnh báo `F00001` và xem ba học liệu kèm liên kết về đúng đoạn.
+2. Mở **`work/release/reader.html`** để đọc bản tiếng Việt có bảng. Ba tệp trong `study/` lần lượt chứa MCQ, flashcard và cloze, mỗi loại một mẫu.
+3. Lệnh cuối kiểm lại danh sách và SHA-256 các tệp. Để đối chiếu với biên nhận đã lưu riêng, thêm `--expected <receipt_sha256>`.
+
+Ví dụ là **mô hình giấy giả lập**: 2 chương, 4 trang có đoạn, 11 phân đoạn. Quyết định `DEMO_ONLY` chỉ khớp bộ mẫu, không phải chứng nhận chuyên môn. Mỗi lần chạy chọn **thư mục đích mới**; lệnh từ chối ghi đè.
+
+## Dùng nguồn của mình
+
+Tạo dự án ở thư mục riêng, **ngoài checkout Git**. Chọn **một** đầu vào:
+
+```sh
+python -m booktranslate init chapter.md --format luka --book demo --chapter ch01 --title "Chương mẫu" --out ../local-book
+python -m booktranslate init batch_01_vi.json --format gmhs --assets ./assets --book demo --chapter ch01 --title "Chương mẫu" --out ../local-gmhs
+python -m booktranslate init input.pdf --format pdf --first 1 --last 3 --book demo --chapter ch01 --title "Chương mẫu" --out ../local-pdf
+```
+
+Chỉ lựa chọn PDF cần cài riêng `pypdf` (đã thử 6.21.4). Chỉ mở tài liệu đáng tin cậy. Trang trắng hoặc không trích được chữ sẽ dừng. **Không có OCR hoặc dàn trang PDF giống bản in.**
+
+| Bước | Thao tác |
+|---|---|
+| 1. Nguồn | Kiểm tra trang, đoạn, hình và ô bảng trong `source.json`. `init` tạo luôn `project.json` và `translations.json`. Khi nhập lô GMHS, nội dung `vi` sẵn có vẫn là bản nháp. |
+| 2. Dịch | Đặt quy tắc riêng tại `glossary_rules.json` cạnh manifest. Điền đúng trường `vi` trong mỗi unit; giữ nguyên `uid`, `en`, hàm băm, thứ tự và thẻ. Nếu sửa nguồn, dùng `prepare` để tạo gói trống mới, đối chiếu rồi đưa từng bản dịch còn đúng vào gói mới. |
+| 3. Học liệu | Tuỳ chọn: thêm `"study": "drafts.json"` vào manifest. Dùng mẫu [drafts.json](examples/demo/drafts.json) để ghi chứng cứ trích nguyên văn từ bản dịch. Không khai báo `study` nếu chỉ làm sách. |
+| 4. Đối chiếu | Chạy `check`. Xem `proof.html` và `qa.json`. Sửa mọi lỗi, chạy lại với đích mới; đọc từng cảnh báo, kiểm tra cả ngữ nghĩa và ngữ cảnh. |
+| 5. Duyệt và xuất | Người duyệt điền tên vào `reviewer` của `review.json` mới nhất, đổi `approve_book` thành `true`, chỉ bật `approve_study` khi có học liệu đã duyệt, ghi chính xác các ID cảnh báo đã xem vào `acknowledge`. Dùng `release`, sau đó `verify`. |
+
+Ví dụ sau khi điền xong dự án Luka và duyệt thủ công:
+
+```sh
+python -m booktranslate check ../local-book/project.json --out ../proof-01
+python -m booktranslate release ../local-book/project.json --review ../proof-01/review.json --out ../release-01
+python -m booktranslate verify ../release-01
+```
+
+**Không dùng `review.json` cũ sau khi sửa nội dung.** Lệnh xuất chạy lại QA và kiểm dấu vân tay của nguồn, quy tắc, bản dịch, ảnh, học liệu và các phát hiện. Đổi một trong các thành phần này phải duyệt lại. Đây là xác nhận cục bộ, không phải chữ ký số hay xác thực danh tính.
+
+## Kiểm thử và phạm vi
+
+```sh
+python -B -m unittest discover -s tests -v
+python -B -S -m unittest discover -s tests -v
+```
+
+Lượt `-S` chỉ dùng thư viện chuẩn và bỏ qua ca cần pypdf. Xem [hợp đồng dữ liệu](docs/format.md), [quy trình kiểm tra](docs/validation.md) và [nguồn gốc mã, giấy phép](THIRD_PARTY_NOTICES.md).
+
+Không nhập lại vào ứng dụng học, xuất Anki, đồng bộ Drive/Git, tải hình từ URL hay dùng API có phí. JSON xuất là định dạng trao đổi riêng v1, **chưa** phải gói nhập QBank. Kho chỉ chứa mã, tài liệu và dữ liệu tổng hợp; đừng đưa sách, bản dịch, glossary, bộ đề, thông tin xác thực hoặc đầu ra riêng vào Git.

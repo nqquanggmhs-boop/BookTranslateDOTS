@@ -1,0 +1,214 @@
+"""A single source snapshot feeds a local bilingual proof, reader and study exports."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+
+from . import __version__, study
+from .guardrails import Rules, check_text, parse_rules
+from .intake import load_source
+from .storage import (decode, digest, encode, fields, filename, fingerprint,
+                      identifier, plain, read, require, version)
+
+SPLIT = "||SPLIT||"
+INLINE = re.compile(r"</?(?:em|strong|sup|sub|i|b)>")
+WIRE_VERSION = "booktranslate:" + __version__
+
+
+def _inline(text: str) -> tuple[list[str], bool]:
+    tokens, stack = INLINE.findall(text), []
+    for token in tokens:
+        if token.startswith("</"):
+            if not stack or stack.pop() != token[2:-1]:
+                return tokens, False
+        else:
+            stack.append(token[1:-1])
+    return tokens, not stack
+
+
+def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
+    source = unit["text"]
+    problems = []
+
+    def error(code: str, message: str) -> None:
+        problems.append({"severity": "error", "code": code, "message": message})
+
+    if unit["kind"] == "reference":
+        if vi != source:
+            error("changed_reference", "Keep reference segments verbatim.")
+        return problems
+    if vi.count(SPLIT) != unit.get("split_count", 0) or any(
+            not INLINE.sub("", part).strip() for part in vi.split(SPLIT)):
+        error("split", "Wrong number of split markers or empty fragment.")
+    original, good_original = _inline(source)
+    translated, good_translation = _inline(vi)
+    if original != translated or not good_original or not good_translation:
+        error("inline_tags", "Restore balanced inline tags and their original order.")
+    clean_en = INLINE.sub("", source).strip()
+    clean_vi = INLINE.sub("", vi.replace(SPLIT, " ")).strip()
+    require(clean_en and clean_vi, "segment without usable text")
+    problems.extend(check_text(clean_en, clean_vi, rules))
+    if clean_en.casefold() == clean_vi.casefold() and re.search("[a-zA-Z]", clean_en):
+        problems.append({"severity": "warning", "code": "unchanged",
+                         "message": "Confirm intentional retention of source text."})
+    return problems
+
+
+@dataclass(frozen=True)
+class Source:
+    project: dict
+    records: list[dict]
+    assets: dict[str, bytes]
+    fingerprint: str
+
+    def packet(self, values: dict[str, str] | None = None) -> dict:
+        """Deterministic local translation-provider boundary. No implicit fallback."""
+        values = values or {}
+        return {"schema": 1, "source_fingerprint": self.fingerprint, "units": [
+            {"uid": r["id"], "source_sha256": r["source_sha256"], "en": r["text"],
+             "vi": values.get(r["id"], r["text"] if r["kind"] == "reference" else "")}
+            for r in self.records
+        ]}
+
+
+def load_project(path: Path) -> Source:
+    project = decode(read(path, 1024 * 1024))
+    fields(project, "schema book title source rules translations", "study origin expected_rule_groups")
+    version(project)
+    identifier(project["book"])
+    plain(project["title"], "book title", 500)
+    if "expected_rule_groups" in project:
+        n = project["expected_rule_groups"]
+        require(type(n) is int and n > 0, "invalid expected_rule_groups")
+    if "origin" in project:
+        origin = project["origin"]
+        fields(origin, "format input_sha256")
+        require(origin["format"] in ("pdf", "luka", "gmhs") and
+                isinstance(origin["input_sha256"], str) and
+                re.fullmatch("[0-9a-f]{64}", origin["input_sha256"]), "invalid origin")
+    used = {path.name.casefold()}
+    for key in ("source", "rules", "translations", "study"):
+        if key in project:
+            name = filename(project[key])
+            require(name.endswith(".json") and name.casefold() not in used,
+                    f"invalid or repeated project path: {key}")
+            used.add(name.casefold())
+    require(project["translations"].casefold() != "segments.json", "reserved packet name")
+    source_path = path.parent / project["source"]
+    raw = read(source_path)
+    records, assets = load_source(source_path)
+    require(read(source_path) == raw, "source changed while loading")
+    raw_index = decode(raw)
+    inputs = {"book": project["book"], "title": project["title"],
+              "origin": project.get("origin"), "source": digest(raw),
+              "segments": records, "assets": {k: digest(v) for k, v in assets.items()}}
+    if "luka_manifest" in raw_index:
+        inputs["figure_manifest"] = digest(read(path.parent / "assets/manifest.json"))
+    return Source(project, records, assets, fingerprint(inputs))
+
+
+def prepare(path: Path) -> dict[str, bytes]:
+    """Do not include private rules or draft study material in a translator packet."""
+    source = load_project(path)
+    return {source.project["translations"]: encode(source.packet()),
+            "segments.json": encode(source.records), **source.assets}
+
+
+def _translations(raw: bytes, source: Source) -> dict[str, str]:
+    data = decode(raw)
+    fields(data, "schema source_fingerprint units")
+    version(data)
+    require(data["source_fingerprint"] == source.fingerprint,
+            "source or asset changed; regenerate translation packet")
+    units = data["units"]
+    require(isinstance(units, list) and len(units) == len(source.records),
+            "missing or extra translation units")
+    translated = {}
+    for record, result in zip(source.records, units, strict=True):
+        fields(result, "uid source_sha256 en vi")
+        key = record["id"]
+        require(result["uid"] == key and result["source_sha256"] == record["source_sha256"]
+                and result["en"] == record["text"], f"{key}: stale or reordered unit")
+        translated[key] = plain(result["vi"], f"{key} translation")
+    return translated
+
+
+@dataclass(frozen=True)
+class Assessment:
+    source: Source
+    segments: list[dict]
+    items: list[dict]
+    report: dict
+
+    @property
+    def blocked(self) -> bool:
+        return bool(self.report["errors"])
+
+    def decision(self) -> dict:
+        return {"schema": 1, "fingerprint": self.report["fingerprint"], "reviewer": "",
+                "approve_book": False, "approve_study": False, "acknowledge": []}
+
+    def require_approval(self, decision: dict) -> None:
+        require(not self.blocked, "QA failed; release blocked")
+        fields(decision, " ".join(self.decision()))
+        version(decision)
+        require(decision["fingerprint"] == self.report["fingerprint"],
+                "approval is stale; check and review again")
+        name = plain(decision["reviewer"], "reviewer", 120)
+        require(any(c.isalnum() for c in name), "reviewer must include a visible name")
+        require(decision["approve_book"] is True and
+                decision["approve_study"] is bool(self.items),
+                "explicit book/study decision required")
+        ack = decision["acknowledge"]
+        require(isinstance(ack, list) and all(isinstance(i, str) for i in ack)
+                and sorted(ack) == sorted(self.report["warnings"]),
+                "acknowledge every warning exactly once")
+
+
+def assess(path: Path) -> Assessment:
+    source = load_project(path)
+    root, cfg = path.parent, source.project
+    rules_path = root / cfg["rules"]
+    glossary = read(rules_path)
+    decode(glossary)  # validates finite numbers, Unicode and duplicate keys
+    rules = parse_rules(glossary)
+    require(cfg.get("expected_rule_groups", rules.group_count) == rules.group_count,
+            "rule group count mismatch")
+    responses = read(root / cfg["translations"])
+    targets = _translations(responses, source)
+    segments, issues = [], []
+    for row in source.records:
+        uid = row["id"]
+        vi = targets[uid]
+        for issue in _qa(row, vi, rules):
+            issues.append(dict(issue, scope="translation", id=uid))
+        merged = dict(row, book=cfg["book"], vi=vi,
+                      translation=vi.replace(SPLIT, " "), translation_sha256=digest(vi.encode()))
+        if "asset" in merged:
+            merged["asset_sha256"] = digest(source.assets[row["asset"]])
+        segments.append(merged)
+
+    drafts, items = b"", []
+    if "study" in cfg:
+        drafts = read(root / cfg["study"])
+        items, extra = study.validate(decode(drafts), {s["id"]: s for s in segments}, rules)
+        issues.extend(extra)
+    for n, issue in enumerate(issues, 1):
+        require(issue["severity"] in ("warning", "error"), "unrecognized QA severity")
+        issue["finding_id"] = f"F{n:05d}"
+    inputs = {"pipeline": WIRE_VERSION, "project": fingerprint(cfg),
+              "source": source.fingerprint, "rules": digest(glossary),
+              "translations": digest(responses), "study": digest(drafts) if drafts else None}
+    report = {
+        "schema": 1, "book": cfg["book"], "inputs": inputs,
+        "fingerprint": fingerprint([inputs, segments, items, issues]),
+        "chapters": len({s["chapter"] for s in segments}),
+        "pages": len({(s["chapter"], s["page"]) for s in segments}),
+        "segments": len(segments), "assets": len(source.assets),
+        "study_items": len(items), "rule_groups": rules.group_count,
+        "errors": [x["finding_id"] for x in issues if x["severity"] == "error"],
+        "warnings": [x["finding_id"] for x in issues if x["severity"] == "warning"],
+        "findings": issues,
+    }
+    return Assessment(source, segments, items, report)
