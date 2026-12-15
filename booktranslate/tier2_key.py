@@ -224,7 +224,8 @@ class _Inputs:
     people: set
 
 
-def _inputs(project, source_pdf, scope, expected, key, font, *, companion=False):
+def _inputs(project, source_pdf, scope, expected, key, font, *, companion=False,
+            blank_reference_links=False):
     """Shared classification, measured pixels, glossary and label inventory."""
     src = _pinned(scope, expected)
     space = "checked_no_key_space" if companion else "key_bbox checked_key_space"
@@ -259,8 +260,15 @@ def _inputs(project, source_pdf, scope, expected, key, font, *, companion=False)
     crop = src["crop"]
     require(isinstance(crop, dict), "missing crop receipt")
     raw = read(source_pdf, 256*1024*1024)
-    png, measured = capture(raw, crop.get("source_pdf_sha256"),
-                            cap["page"], art, crop.get("dpi"), allow_outside_links="outside_links" in crop)
+    if blank_reference_links:
+        from .source_reference_crop import capture_blank_links
+
+        require(companion, "blank appearance links are for immutable references only")
+        png, measured = capture_blank_links(raw, crop.get("source_pdf_sha256"),
+                                            cap["page"], art, crop.get("dpi"))
+    else:
+        png, measured = capture(raw, crop.get("source_pdf_sha256"), cap["page"],
+                                art, crop.get("dpi"), allow_outside_links="outside_links" in crop)
     require(_same_crop(measured, crop) and _near(measured["page_size_pt"], page["size"])
             and png == run.source.assets[cap["asset"]], "wrong receipt or changed source plate")
     target = _pinned(key, src["key_sha256"])

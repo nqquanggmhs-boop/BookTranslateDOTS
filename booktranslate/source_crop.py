@@ -168,6 +168,18 @@ def _links(p, page, sha, number, w, h, allow):
 def capture(raw: bytes, sha: str, number: int, box: list, dpi: int, *,
             allow_outside_links=False) -> tuple[bytes, dict]:
     """Use the physical top-left box and DPI; do not discover or alter label content."""
+    return _capture(raw, sha, number, box, dpi, allow_outside_links, _links)
+
+
+def _render_rgb(page, scale, crop, *, annotations):
+    bitmap = page.render(scale=scale, crop=crop, may_draw_forms=False, draw_annots=annotations)
+    try:
+        return bitmap.to_pil().convert("RGB")
+    finally:
+        bitmap.close()
+
+
+def _capture(raw, sha, number, box, dpi, allow, links_reader, *, compare_annotations=False):
     require(digest(raw) == sha, "source PDF SHA differs")
     require(type(number) is int and number > 0, "need one-based source PDF page")
     require(type(dpi) is int and 300 <= dpi <= 600, "choose measured DPI 300 through 600")
@@ -201,7 +213,7 @@ def capture(raw: bytes, sha: str, number: int, box: list, dpi: int, *,
             sw, sh = page.get_size()
             require(abs(w-sw) < .01 and abs(h-sh) < .01, "source engines disagree about page size")
             try:
-                links = _links(p, page, sha, number, w, h, allow_outside_links)
+                links = links_reader(p, page, sha, number, w, h, allow)
             except (PyPdfError, AttributeError, IndexError, KeyError, TypeError, OverflowError) as exc:
                 raise ValueError("unreadable source link geometry") from exc
             if links:
@@ -211,18 +223,17 @@ def capture(raw: bytes, sha: str, number: int, box: list, dpi: int, *,
             cuts = (round(x*scale), ceil(sh*scale)-round(b*scale),
                     ceil(sw*scale)-round(r*scale), round(y*scale))
             crop = tuple(max(0, (n-.5) / scale) for n in cuts)
-            bmp = page.render(scale=scale, crop=crop, may_draw_forms=False,
-                              draw_annots=bool(links))
-            try:
-                rgb = bmp.to_pil().convert("RGB")
+            with _render_rgb(page, scale, crop, annotations=bool(links)) as rgb:
                 require(list(rgb.size) == size, "PDFium crop differs from measured bounds")
+                pixels = rgb.tobytes()
+                if compare_annotations:
+                    with _render_rgb(page, scale, crop, annotations=False) as without:
+                        require(without.size == rgb.size and without.tobytes() == pixels,
+                                "visible annotation change in protected crop")
                 out = BytesIO()
                 rgb.save(out, "PNG")
                 image = out.getvalue()
-                px = digest(rgb.tobytes())
-                rgb.close()
-            finally:
-                bmp.close()
+                px = digest(pixels)
         finally:
             page.close()
     except engine.PdfiumError as exc:
@@ -236,6 +247,8 @@ def capture(raw: bytes, sha: str, number: int, box: list, dpi: int, *,
                    label_placement_approved=False)
     if links:
         receipt.update(outside_links=links, outside_links_sha256=fingerprint(links))
+    if compare_annotations:
+        receipt["annotation_off_rgb_sha256"] = px
     return image, receipt
 
 
