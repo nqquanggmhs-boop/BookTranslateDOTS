@@ -95,7 +95,7 @@ class Contract(unittest.TestCase):
                       {"t": dict(page=1, bbox=[10, 260, 250, 390])})
 
 
-def fixture(root, tier1=False, changed=False, signals=None):
+def fixture(root, tier1=False, changed=False, signals=None, link=None):
     from reportlab.pdfgen.canvas import Canvas
     from PIL import Image
     buf = BytesIO()
@@ -115,10 +115,12 @@ def fixture(root, tier1=False, changed=False, signals=None):
         keys = [KEY[0], dict(KEY[1], text_en=labels[1]["text_en"], text_vi=f"Đường xanh {vi}")]
     c.drawString(78, 340, labels[1]["text_en"])
     c.drawString(12, 245, CAP["text"])
+    if link:
+        c.linkURL("https://example.invalid/", link, thickness=0)
     c.save()
     raw = buf.getvalue()
     (root/"input.pdf").write_bytes(raw)
-    png, receipt = capture(raw, digest(raw), 1, ART, 360)
+    png, receipt = capture(raw, digest(raw), 1, ART, 360, allow_outside_links=bool(link))
     assets = root/"images"
     assets.mkdir()
     (assets/"plot.png").write_bytes(png)
@@ -213,6 +215,28 @@ class Proof(unittest.TestCase):
             page = PdfReader(BytesIO(raw)).pages[0]
             self.assertIn("Blue line ↑ ↓ : Đường xanh ↑ ↓", page.extract_text())
             self.assertEqual(digest(page.images[0].image.tobytes()), receipt["crop"]["rgb_sha256"])
+
+    def test_linked_crop_replayed_in_region_only_never_over_caption_or_key(self):
+        from booktranslate.tier2_pages import _source_space
+        opts = fixture(self.folder(), link=(15, 10, 35, 20))
+        receipt = build(**opts)
+        self.assertEqual(receipt["status"], "needs_visual_review")
+        self.assertIs(receipt["book_approved"], False)
+        with self.assertRaisesRegex(ValueError, "region-only"):
+            _source_space(opts["source_pdf"].read_bytes(), {}, receipt)
+        src = decode(opts["scope"].read_bytes())
+        src["crop"]["outside_links"]["boxes_pt"][0][1] -= 1
+        src["crop"]["outside_links_sha256"] = digest(encode(src["crop"]["outside_links"]))
+        opts["scope"].write_bytes(encode(src))
+        opts.update(expected=digest(encode(src)), out=opts["out"].with_name("stale"))
+        with self.assertRaisesRegex(ValueError, "wrong receipt"):
+            build(**opts)
+        self.assertFalse(opts["out"].exists())
+        for link in ((15, 240, 35, 250), (15, 110, 35, 120)):
+            opts = fixture(self.folder(), link=link)
+            with self.subTest(link=link), self.assertRaisesRegex(ValueError, "link touches"):
+                build(**opts)
+            self.assertFalse(opts["out"].exists())
 
     def test_source_crop_cli_float_coordinates_match_gmhs_integers(self):
         root = self.folder()

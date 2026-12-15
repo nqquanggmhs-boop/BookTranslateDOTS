@@ -12,6 +12,7 @@
 
 ### Sửa lỗi
 
+- #20, #26: Cho phép [trích hình](docs/source-crop.md) khi đã xác minh từng liên kết nằm ngoài vùng đo. Giữ chặn ghép toàn trang có liên kết; không đổi xuất v1.
 - #8: Chặn phương án MCQ và lời dẫn cùng loại bị lặp do dấu tiếng Việt viết tách rời, kể cả khi có thẻ nhấn mạnh. Giữ nguyên yêu cầu trích dẫn chính xác và định dạng v1. [Quy tắc so trùng](docs/format.md#4-học-liệu-và-truy-nguồn).
 - #5 (phần học liệu): Tránh cắt sai giới hạn số khi câu có thẻ hoặc dấu tiếng Việt tách rời; giữ trọn số thập phân, phân số, chỉ số và số mũ trong MCQ, flashcard và cloze. Không thay chuỗi bằng chứng gốc hoặc schema v1.
 - #13: Khi phần chữ của trang PDF chỉ còn số trang, `init` nêu trang cần xem lại. `check` đưa cảnh báo vào bản đối chiếu; `release` yêu cầu xác nhận trước khi xuất. [Phạm vi](docs/format.md#khi-phần-chữ-của-trang-pdf-chỉ-còn-số-trang).

@@ -85,6 +85,7 @@ def _source_space(raw, plan, checked):
     from PIL import Image
 
     crop = checked["crop"]
+    require("outside_links" not in crop, "linked crop is region-only; hold full page for link review")
     document = _pdf(raw)
     for page in plan["pages"]:
         require(page["page"] <= len(document.pages), "missing source PDF page")
