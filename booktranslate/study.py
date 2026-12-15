@@ -35,6 +35,10 @@ _CLUSTER = re.compile(r"[^\u0300-\u036f][\u0300-\u036f]+")
 _SCRIPT_MARKER = {"<sup>": "^", "<sub>": "_"}
 _CONTINUATION = re.compile(r"\s*(?:[/·⋅%‰^_]|[–—−±-]\s*\d|(?:to|đến)\s*\d)")
 _NUMBER_SUFFIX = re.compile(r"(?:[.,:/]\d|[%‰])")
+_EMPHASIS = re.compile(r"</?(?:em|strong|i|b)>", re.I | re.ASCII)
+# Combining Grapheme Joiner and the Unicode Variation_Selector property.
+_STUDY_HINT = re.compile(r"[\u034f\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+_EMPTY_STUDY_KEY = re.compile(rf"(?:\s|{INLINE.pattern}|{_STUDY_HINT.pattern})*")
 
 
 def _project(text: str, pattern: re.Pattern[str]) -> tuple[str, array | None]:
@@ -143,6 +147,30 @@ def _whole_quote(text: str, quote: str) -> bool:
     return False
 
 
+def _duplicate_key(text: str) -> str:
+    """Compare study text only; never use this projection to establish a quote."""
+    if "<" in text and inline_tags(text.lower())[1]:
+        # Emphasis can split a Vietnamese letter from its tone mark.
+        text = _EMPHASIS.sub("", text)
+    text = ud.normalize("NFD", text)
+    if _STUDY_HINT.search(text):
+        pieces, base = [], ""
+        for char in text:
+            if not ud.category(char).startswith("M"):
+                base = char
+            elif _STUDY_HINT.fullmatch(char) and (
+                    not base or base.isspace()
+                    or base.isalpha() and ud.name(base, "").startswith("LATIN ")):
+                # Ignore CGJ/variation selectors without a base or within Latin
+                # letters. Preserve other marks and selectors on emoji/ideographs.
+                continue
+            pieces.append(char)
+        text = ud.normalize("NFD", "".join(pieces))
+    # Unicode canonical caseless matching (D145). Decompose before folding:
+    # folding Greek U+0345 too early turns it into a letter before reordering.
+    return " ".join(ud.normalize("NFC", text.casefold()).split())
+
+
 def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[dict]]:
     fields(drafts, "schema items")
     version(drafts)
@@ -176,7 +204,10 @@ def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[
                 fields(opt, "text rationale")
                 name = plain(opt["text"], "option text", 2000)
                 why = plain(opt["rationale"], "rationale", 4000)
-                labels.add(" ".join(name.casefold().split()))
+                label = _duplicate_key(name)
+                require(not _EMPTY_STUDY_KEY.fullmatch(label),
+                        f"{key}: empty option after comparison")
+                labels.add(label)
                 texts.extend([name, why])
             require(len(labels) == 4, f"{key}: duplicate options")
             require(_whole_quote(evidence, options[answer - 1]["text"]),
@@ -192,7 +223,9 @@ def validate(drafts: dict, by_id: dict, rules: Rules) -> tuple[list[dict], list[
                     f"{key}: use exactly one unambiguous cloze span")
             prompt = evidence.replace(hidden, "{{c1::" + hidden + "}}")
             record["text"] = prompt
-        identity = (kind, " ".join(prompt.casefold().split()))
+        prompt_key = _duplicate_key(prompt)
+        require(not _EMPTY_STUDY_KEY.fullmatch(prompt_key), f"{key}: empty prompt after comparison")
+        identity = (kind, prompt_key)
         require(identity not in seen_prompts, f"{key}: duplicate prompt")
         seen_prompts.add(identity)
         for value in [*texts, prompt]:
