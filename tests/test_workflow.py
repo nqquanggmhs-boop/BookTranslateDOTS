@@ -303,6 +303,66 @@ class Workflow(unittest.TestCase):
                 self.assertFalse(_whole_quote(whole, excerpt))
                 self.assertTrue(_whole_quote(whole, whole))
 
+    def test_qualified_numeric_evidence_is_indivisible(self):
+        for whole, excerpt in [
+            ("20 đến 30 cm", "30 cm"), ("20 ĐẾN 30 cm", "20"),
+            ("20 tới 30 cm", "30 cm"), ("20 tới 30 cm", "20"),
+            ("20 cm to 30 cm", "30 cm"), ("20 cm TO 30 cm", "20 cm"),
+            ("20–30 cm", "30 cm"), ("20 — 30 cm", "20"),
+            ("20 đến −5 cm", "−5 cm"), ("20 đến −5 cm", "20"),
+            ("tối đa 30 cm", "30 cm"), ("TỐI\u00a0THIỂU 30 cm", "30 cm"),
+            ("không ít hơn 30 cm", "ít hơn 30 cm"), ("không quá 30 cm", "30 cm"),
+            ("no less than 30 cm", "less than 30 cm"), ("at most 30 cm", "30 cm"),
+            ("khoảng 30 cm", "30 cm"), ("approximately 30 cm", "30 cm"),
+            ("= 30 cm", "30 cm"), ("~30 cm", "30 cm"), ("up to 30 cm", "30 cm"),
+            ("≤30 cm", "30 cm"), (">= 30 cm", "30 cm"), ("≈30 cm", "30 cm"),
+            ("10 cm trên giờ", "10 cm"), ("10 cm PER hour", "10 cm"),
+            ("10 cm/kg trên phút", "10 cm/kg"), ("10 cm trên giờ", "10"),
+        ]:
+            with self.subTest(whole=whole, excerpt=excerpt):
+                sentence = f"Chiều dài: {whole}."
+                self.assertFalse(_whole_quote(sentence, excerpt))
+                self.assertTrue(_whole_quote(sentence, whole))
+
+        for text, quote in [
+            ("10 cm trên mặt giấy.", "10 cm"), ("10 cm trên hình vuông.", "10 cm"),
+            ("10 cm trên bàn.", "10 cm"), ("Move 10 cm to the right.", "10 cm"),
+            ("Đo 10 cm và 30 cm.", "30 cm"), ("Tối đa 30 cm. Mẫu khác: 30 cm.", "30 cm"),
+            ("Hai dải 20 đến 30 cm, một dải 40 cm.", "40 cm"),
+            ("Mẫu 4 có chiều dài 20 đến 30 cm.", "Mẫu 4"),
+        ]:
+            with self.subTest(text=text, quote=quote):
+                self.assertTrue(_whole_quote(text, quote))
+
+    def test_numeric_boundaries_apply_to_all_three_study_formats(self):
+        source_path = self.directory / "source.json"
+        source = obj(source_path)
+        row = next(s for c in source["chapters"] for s in c["segments"] if s["id"] == "a2")
+        originals = obj(self.translations)
+        question, flash, cloze = obj(self.drafts)["items"]
+        for en, vi, cut in [
+            ("20 to 30 cm", "20 đến 30 cm", "30 cm"),
+            ("at most 30 cm", "tối đa 30 cm", "30 cm"),
+            ("10 cm per hour", "10 cm trên giờ", "10 cm"),
+        ]:
+            row["text"] = f"Length: {en}."
+            source_path.write_bytes(encode(source))
+            values = {r["uid"]: r["vi"] for r in originals["units"]}
+            sentence = values["a2"] = f"Chiều dài: {vi}."
+            self.translations.write_bytes(encode(load_project(self.path).packet(values)))
+            for excerpt in (cut, vi):
+                question["options"][question["answer"] - 1]["text"] = excerpt
+                for candidate in [{**question, "evidence": sentence},
+                                  {**flash, "evidence": excerpt},
+                                  {**cloze, "evidence": sentence, "hide": excerpt}]:
+                    self.drafts.write_bytes(encode({"schema": 1, "items": [candidate]}))
+                    with self.subTest(vi=vi, kind=candidate["type"], excerpt=excerpt):
+                        if excerpt == cut:
+                            with self.assertRaisesRegex(ValueError, "quote|cloze span"):
+                                assess(self.path)
+                        else:
+                            self.assertFalse(assess(self.path).blocked)
+
     def test_cli_init_luka_and_full_manifest_digest(self):
         md = self.temp / "chapter.md"
         md.write_text("<!-- p:1 -->Hello<!-- /p:1 -->", encoding="utf-8")

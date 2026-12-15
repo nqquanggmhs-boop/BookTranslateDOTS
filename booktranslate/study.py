@@ -3,15 +3,42 @@ from __future__ import annotations
 
 import re
 
-from .guardrails import Rules, check_terms
+from .guardrails import Rules, _NAMES, _NUMBER, _WORDS, check_terms
 from .storage import fields, identifier, plain, require, version
+
+
+# Reuse the translator's comparison vocabulary and units. Unlike normalizing
+# quantities for translation, these offsets must refer to the original string.
+_LIMIT_WORDS = "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in _WORDS)
+_UNIT_NAME = rf"(?:{_NAMES})(?!\w)(?:\^[+-]?\d+)?"
+_VALUE = rf"[+−-]?{_NUMBER.pattern}(?:\s*{_UNIT_NAME})?(?:\s*[%‰‱])?"
+_RATE = rf"(?:\s*(?:/|per\b|trên\b)\s*{_UNIT_NAME})+"
+_QUANTITY = re.compile(
+    rf"(?P<limit>(?<!\w)(?:{_LIMIT_WORDS}|up\s+to)\s+|(?:[<>!]=|[<>=≤≥≠≈~±])\s*)?"
+    rf"{_VALUE}(?P<rate>{_RATE})?"
+    rf"(?P<interval>\s*(?:[–—−±-]|(?:to|đến|tới)\b)\s*{_VALUE}(?:{_RATE})?)?",
+    re.IGNORECASE,
+)
+
+
+def _interior_cuts(text: str) -> bytearray:
+    """Mark only cuts inside a limit, range or rate, not ordinary standalone values."""
+    cuts = bytearray(len(text) + 1)
+    for m in _QUANTITY.finditer(text):
+        if any(m.group("limit", "rate", "interval")):
+            cuts[m.start() + 1:m.end()] = b"\1" * (m.end() - m.start() - 1)
+    return cuts
 
 
 def _whole_quote(text: str, quote: str) -> bool:
     """Never accept part of a word or the trailing digits of a different value."""
-    if quote != quote.strip():
+    if not quote or quote != quote.strip():
         return False
+    numeric = any(c.isdigit() for c in quote)
+    cuts = _interior_cuts(text) if numeric else None
     for match in re.finditer(re.escape(quote), text):
+        if cuts is not None and (cuts[match.start()] or cuts[match.end()]):
+            continue
         left, right = text[:match.start()], text[match.end():]
         if (quote[0].isalnum() and left and left[-1].isalnum()
                 or quote[-1].isalnum() and right and right[0].isalnum()):
@@ -20,7 +47,7 @@ def _whole_quote(text: str, quote: str) -> bool:
             continue
         if quote[:1] in (".", ",") and left[-1:].isdigit():
             continue
-        if any(c.isdigit() for c in quote) and re.match(
+        if numeric and re.match(
                 r"\s*(?:[/·⋅%‰^]|[–—−±-]\s*\d|(?:to|đến)\s*\d)", right):
             continue
         if quote[-1].isdigit() and re.match(r"(?:[.,:/]\d|[%‰])", right):
