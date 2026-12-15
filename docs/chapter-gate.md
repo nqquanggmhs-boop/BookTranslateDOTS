@@ -10,8 +10,9 @@ Một chương GMHS có hình hoặc bảng, trang PDF liên tục và số tran
 xác minh, dùng bản thử [proof_bundle](proof-bundle.md) với hai PDF:
 `proofs/original.pdf` (bản dịch theo từng trang) và `proofs/reflow.pdf`.
 Đây không phải bản sao tuyệt đối của trang nguồn. Chưa nhận đường dựng
-bảng xoay, vector, nhãn rời, trang lai khác bộ dựng, nhiều lô hoặc trang
-thiếu số in. Nếu gặp các trường hợp này, dừng và giữ lại bằng chứng riêng.
+bảng xoay, bảng dạng hình, vector, nhãn rời, trang lai khác bộ dựng, nhiều lô
+hoặc trang thiếu số in. Chỉ nhận hình Tier 1 có nhãn tại chỗ, không nhận hình
+giữ nguyên kèm bảng nhãn kể cả trên cùng trang. Nếu gặp các trường hợp này, dừng và giữ lại bằng chứng riêng.
 Không lấy trang chú giải rời, bản tiếng Anh hoặc biên nhận một vùng để
 thay cho bản dịch nguyên trang. Không kiểm liên kết hay mục lục toàn sách.
 

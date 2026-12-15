@@ -139,6 +139,7 @@ class Fresh(unittest.TestCase):
         gate("begin", *self.common, "--out", refused, code=2)
         for path in (self.root / "english.pdf", self.work / "GLOSSARY.md",
                      self.work / "glossary_rules.json", self.root / "batch.json",
+                     self.root / "source-map.json", self.layout, self.mask,
                      self.draft / "proofs/original.pdf", self.draft / "proofs/reflow.pdf",
                      self.draft / "editorial/proof.html", self.draft / "editorial/qa.json"):
             original = path.read_bytes()
@@ -157,6 +158,19 @@ class Fresh(unittest.TestCase):
         (self.draft / "proofs/original.pdf").rename(self.draft / "proofs/companion.pdf")
         gate(*args, "--out", refused, code=2)
         self.assertFalse(refused.exists())
+
+    def test_unlocalized_plate_cannot_count_as_same_page_vietnamese(self):
+        for filename, keys in (("batch.json", ("units", 1)),
+                               ("source-map.json", ("pages", 0, "regions", 1))):
+            data = row = load(self.root / filename)
+            for key in keys:
+                row = row[key]
+            del row["tier1_axis_candidates"]
+            save(self.root / filename, data)
+        self.setup_en()
+        self.assertIsNone(load(self.work / "gmhs-visual.json")["graphics"]["card"]["tier"])
+        gate("begin", *self.common, "--out", self.out, code=2)
+        self.assertFalse(self.out.exists())
 
     def test_legacy_packet_stays_held_even_after_blanking(self):
         self.setup_en(legacy=True)

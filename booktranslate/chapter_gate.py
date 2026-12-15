@@ -58,6 +58,12 @@ def _generation(args, nonce, start):
     require(side["batch_sha256"] == digest(read(args.batch))
             and side["layout_sha256"] == digest(read(args.source_layout)),
             "unbound source inputs")
+    require([p["page"] for p in side["pages"]] == pages, "unrepresented layout page")
+    folios = [side["book_pages"][str(n)] for n in pages]
+    require(all(type(n) is int and n > 0 for n in folios) and folios == sorted(set(folios)),
+            "unresolved printed page order")
+    require(all(not f["graphic_body"] and f["tier"] == 1 and f["labels"]
+                for f in side["graphics"].values()), "specialist plate or table review required")
     _, rules = load_rules(root, cfg)
     glossary = read(root / "GLOSSARY.md")
     require(glossary.decode("utf-8-sig").strip(), "empty glossary")
@@ -101,6 +107,13 @@ def _compare(root, pins):
                 for key, pin in pins.items()), "proof or audit changed")
 
 
+def _render_inputs(args):
+    options = dict(normal=args.font, bold=args.bold, italic=args.italic, boldItalic=args.bold_italic)
+    fonts = {k: v for k, v in options.items() if v is not None}
+    return fonts, dict(layout_sha256=digest(read(args.layout)), fonts=final_review._snapshot(fonts),
+                       masks=digest(read(args.mask_reviews)) if args.mask_reviews else None)
+
+
 def _scope(args, generation):
     run = assess(args.project)
     require(not run.blocked, "text QA blocked; inspect check report")
@@ -108,8 +121,7 @@ def _scope(args, generation):
     participants = {role: _actor(coverage[key]) for role, key in
                     (("producer", "prepared_by"), ("source", "reviewer"))}
     require(len(set(participants.values())) == 2, "independent source check required")
-    options = dict(normal=args.font, bold=args.bold, italic=args.italic, boldItalic=args.bold_italic)
-    fonts = {k: v for k, v in options.items() if v is not None}
+    fonts, render_inputs = _render_inputs(args)
     # Never accept arbitrary summary shapes (in particular a detached key),
     # signatures copied from an earlier generation, or v1's HTML-only receipt.
     with TemporaryDirectory(prefix="medloom-chapter-") as tmp:
@@ -122,6 +134,10 @@ def _scope(args, generation):
                 for key in _inventory(target)}
         _compare(args.preview, pins)
         audit = decode(read(target / "proofs/layout-audit.json"))
+        require(summary["original_sha256"] != summary["reflow_sha256"], "need two distinct PDFs")
+        require(render_inputs == dict(layout_sha256=audit["layout_sha256"], fonts=audit["fonts"],
+                                      masks=pins.get("proofs/mask-reviews.json")),
+                "different layout, font or mask")
         inv = coverage["inventory"]
         pages = final_review._pages(inv, decode(read(args.layout)), audit, args.source_pdf,
                                     summary["pages"], None, [])
@@ -132,7 +148,8 @@ def _scope(args, generation):
                 prepared_by=coverage["prepared_by"], source_reviewer=coverage["reviewer"],
                 fingerprint=summary["fingerprint"], coverage_sha256=args.expected,
                 layout="translated-same-page-and-reflow", pages=pages,
-                page_counts=summary["pages"], proof_inputs=pins, flags=audit["flagged"],
+                page_counts=summary["pages"], proof_inputs=pins, render_inputs=render_inputs,
+                flags=audit["flagged"],
                 warnings=run.report["warnings"], errors=run.report["errors"],
                 outputs={k: summary[k + "_sha256"] for k in ("original", "reflow")})
 
@@ -205,6 +222,7 @@ def _run(args):
         if not start:
             _compare(args.preview, scope["proof_inputs"])
             require(assess(args.project).report["fingerprint"] == scope["fingerprint"]
+                    and _render_inputs(args)[1] == scope["render_inputs"]
                     and digest(read(args.run)) == args.run_pin
                     and digest(read(args.coverage)) == args.expected
                     and all(not path or digest(read(path)) == pin for path, pin in reviews.values()),
