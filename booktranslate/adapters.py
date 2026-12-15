@@ -155,10 +155,17 @@ def initialize(path: Path, out: Path, fmt: str, book: str, chapter: str, title: 
                 "PDF requires --first and --last")
         source = extract_pdf(path, chapter, title, first, last)
         require(raw == read(path, 256 * 1024 * 1024), "PDF changed during intake")
+    return _stage_project(out, book, title, fmt, raw, source, values, assets)
+
+
+def _stage_project(out: Path, book: str, title: str, fmt: str, raw: bytes, source: dict,
+                   values: dict[str, str], assets: Path | None) -> list[int]:
     project = {"schema": 1, "book": book, "title": title, "source": "source.json",
                "rules": "glossary_rules.json", "translations": "translations.json",
                "origin": {"format": fmt, "input_sha256": digest(raw)}}
     files = {"project.json": encode(project), "source.json": encode(source)}
+    if fmt == "gmhs-visual":
+        files["gmhs-visual.json"] = raw
     for row in source["chapters"][0]["segments"]:
         name = row.get("asset")
         if name:
