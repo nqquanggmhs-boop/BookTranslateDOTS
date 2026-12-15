@@ -227,12 +227,14 @@ def _render(mode, ref, pin, sheets, fonts, image=None):
     return data
 
 
-def build(project, source_pdf, scope, expected, key, font, out, *, proofs=None, reviews=None):
+def build(project, source_pdf, scope, expected, key, font, out, *, proofs=None, reviews=None,
+          blank_reference_links=False):
     """Generate review forms, or replay and compare the actual reviewed files."""
     from PIL import Image
 
     require((proofs is None) == (reviews is None), "supply proofs with both technical reviews")
-    state = _inputs(project, source_pdf, scope, expected, key, font, companion=True)
+    state = _inputs(project, source_pdf, scope, expected, key, font, companion=True,
+                    blank_reference_links=blank_reference_links)
     src, cap, facts, fonts = state.src, state.cap, state.facts, state.fonts
     source_checker = technical._named(src["reviewer"])
     require(source_checker != technical._named(src["prepared_by"]), "need independent source review")
@@ -286,6 +288,8 @@ def main(argv=None):
         cli.add_argument("--"+name, required=True, type=Path)
     cli.add_argument("--expected", required=True)
     cli.add_argument("--proofs", type=Path)
+    cli.add_argument("--blank-reference-links", action="store_true",
+                     help="use strict blank-appearance link mode for an untouched source reference")
     for role in technical._ROLES:
         cli.add_argument("--"+role, type=Path)
         cli.add_argument("--"+role+"-pin")

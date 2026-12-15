@@ -4,6 +4,8 @@
 
 ### Tính năng
 
+- #26: [Bản kiểm trang bảng có dòng đầu và số trang in](docs/table-furniture.md) giữ màu nền ô, nét kẻ chung và liên kết đã đối chiếu. Chỉ áp dụng cho trang đã đo đúng phạm vi, không thay bước kiểm trực quan.
+
 - #26: Bản kiểm [liên kết chú thích dùng chung một điểm đáp](docs/table-links.md) chỉ đổi đích sau đối chiếu tên riêng, dấu và phiếu độc lập; không sao chép tác vụ hay hình trang trí của nguồn.
 
 - #26: [Liên kết chú thích bảng](docs/table-links.md) nội bộ cùng trang, có kiểm đích độc lập ở cả hai PDF; mặc định dừng trên nguồn có chú thích.
@@ -12,6 +14,7 @@
 
 - #20: [Phiếu kiểm hình và hai bố cục](docs/visual.md) ràng buộc nguồn, hai PDF và báo cáo dàn trang. Phân biệt thay chữ trực tiếp với ảnh giữ nguyên có khóa dịch; không thay đổi xuất v1.
 - #20, #26: [Khóa EN–VI tách trang](docs/tier2-companion.md) khi hình Tier 2 không còn chỗ trống. Giữ nguyên PDF gốc, kiểm lại hình, chữ và hai phiếu độc lập. Không chứng nhận bản dịch toàn trang.
+- #20, #26: Hỗ trợ chế độ riêng cho [bản tham chiếu không sửa PDF nguồn](docs/tier2-companion.md) khi Link ngoài hình có tọa độ Y đảo và Form rỗng đã kiểm. Không mở rộng quy tắc cắt mặc định hoặc xác nhận trang.
 - #9 (bước 1): Lệnh `plan` phân bổ số lượng MCQ, flashcard và cloze theo đoạn đã duyệt, gắn biên nhận và nguồn. Không sinh câu hỏi, không đổi định dạng xuất v1. [Hướng dẫn](README.md#lập-kế-hoạch-học-liệu-từ-bản-đã-duyệt).
 - #6: Đếm tiến độ dịch theo chương, lưu gói song ngữ ngoại tuyến và khôi phục khi mất tệp dịch. Khóa SHA-256, không ghi đè bản khác hay dùng lại phê duyệt. Không đổi gói dịch v1. [Hướng dẫn](README.md#lưu-và-tiếp-tục-bản-dịch-dở).
 
