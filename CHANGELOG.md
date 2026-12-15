@@ -1,0 +1,7 @@
+# MedLoom · Nhật ký thay đổi
+
+## Chưa phát hành
+
+### Sửa lỗi
+
+- #4: Kiểm tra bản dịch và học liệu dùng chung các cụm giới hạn đứng trước số. Ví dụ, `up to 30 cm` khớp `tối đa 30 cm`; `not greater than 30 cm` không còn được dịch thành `lớn hơn 30 cm` mà không báo lỗi. Phần trích có số phải giữ nguyên giới hạn. Không đổi định dạng v1. Xem [phạm vi kiểm tra](docs/format.md#giới-hạn-đứng-ngay-trước-số).

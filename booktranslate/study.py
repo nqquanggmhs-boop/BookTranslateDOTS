@@ -3,18 +3,17 @@ from __future__ import annotations
 
 import re
 
-from .guardrails import Rules, _NAMES, _NUMBER, _WORDS, check_terms
+from .guardrails import Rules, _LIMIT, _NAMES, _NUMBER, check_terms
 from .storage import fields, identifier, plain, require, version
 
 
 # Reuse the translator's comparison vocabulary and units. Unlike normalizing
 # quantities for translation, these offsets must refer to the original string.
-_LIMIT_WORDS = "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in _WORDS)
 _UNIT_NAME = rf"(?:{_NAMES})(?!\w)(?:\^[+-]?\d+)?"
-_VALUE = rf"[+−-]?{_NUMBER.pattern}(?:\s*{_UNIT_NAME})?(?:\s*[%‰‱])?"
+_VALUE = rf"(?:[+−–—-]\s*)?{_NUMBER.pattern}(?:\s*{_UNIT_NAME})?(?:\s*[%‰‱])?"
 _RATE = rf"(?:\s*(?:/|per\b|trên\b)\s*{_UNIT_NAME})+"
 _QUANTITY = re.compile(
-    rf"(?P<limit>(?<!\w)(?:{_LIMIT_WORDS}|up\s+to)\s+|(?:[<>!]=|[<>=≤≥≠≈~±])\s*)?"
+    rf"(?P<limit>{_LIMIT}\s*)?"
     rf"{_VALUE}(?P<rate>{_RATE})?"
     rf"(?P<interval>\s*(?:[–—−±-]|(?:to|đến|tới)\b)\s*{_VALUE}(?:{_RATE})?)?",
     re.IGNORECASE,

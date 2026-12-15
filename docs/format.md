@@ -70,6 +70,19 @@ Quy tắc tối thiểu: `{"traps":[{"hard_forbidden":["cụm thử bị chặn"
 - Mỗi đoạn và ô bảng so khớp biểu thức số, đơn vị, số lần xuất hiện và một số dấu so sánh. Đổi sai đơn vị không được tự quy đổi. Thứ tự thay đổi, cách viết mơ hồ hoặc đơn vị chưa biết có thể sinh cảnh báo. Đây là bộ phát hiện rủi ro hữu hạn, không chứng minh các lượng đã gắn đúng chủ thể. Phải kiểm tra chữ, phủ định, nhãn, ngữ cảnh, số liệu, tỷ lệ và định dạng bằng mắt.
 - Mọi lỗi phải sửa trước khi xuất. Người duyệt phải ghi chính xác ID của từng cảnh báo đã xét. Giữ nguyên manifest và tệp đang đối chiếu. Bất kỳ thay đổi nội dung có ảnh hưởng nào đều cần kiểm lại; đổi xuống dòng trong tệp nguồn, glossary, bản dịch hay học liệu có thể làm phê duyệt cũ mất hiệu lực.
 
+### Giới hạn đứng ngay trước số
+
+Ví dụ, **not greater than 30 cm** nghĩa là **không lớn hơn 30 cm** (≤ 30 cm). Nếu chỉ ghi **lớn hơn 30 cm** hoặc **30 cm**, lệnh `check` báo `numeric_mismatch` và `release` từ chối xuất. Bảng sau nêu các cụm giới hạn trên và dưới mà hệ thống nhận diện; không phân biệt hoa/thường hay số khoảng trắng giữa các từ.
+
+| Quan hệ | Tiếng Anh | Tiếng Việt |
+|---|---|---|
+| ≤ | `at most`, `up to`, `no` hoặc `not` + `more / greater / higher` + `than` | `tối đa`, `nhiều nhất`, `không quá`, `không vượt quá`, `không lớn hơn`, `không cao hơn`, `không nhiều hơn` |
+| ≥ | `at least`, `no` hoặc `not` + `less / fewer / lower / smaller` + `than` | `ít nhất`, `tối thiểu`, `không dưới`, `không ít hơn`, `không thấp hơn`, `không nhỏ hơn` |
+
+Khi trích nội dung **có chữ số** làm chứng cứ, đáp án đúng của MCQ hoặc phần ẩn của cloze, cần giữ cả cụm giới hạn. Không tách `lớn hơn 30 cm` khỏi `không lớn hơn 30 cm`. Văn bản trích vẫn phải khớp nguyên văn.
+
+Đây là danh sách cụm từ cố định, không phải bộ phân tích phủ định. Người duyệt vẫn cần so câu gốc, nhất là với dạng động từ như `do not exceed`, phần trích không có chữ số, chữ có dấu tách rời hoặc thẻ định dạng xen giữa cụm.
+
 ## 4. Học liệu và truy nguồn
 
 Ví dụ [drafts.json](../examples/demo/drafts.json). Mỗi mục cần ID duy nhất, loại, ID đoạn và bằng chứng nguyên văn từ `translation` (dấu ngắt thay bằng khoảng trắng). MCQ có trường `stem`, 4 lựa chọn phân biệt, lý do riêng `rationale` và đáp án `answer` từ 1 đến 4; lựa chọn đúng phải trích từ bằng chứng. Flashcard có `front`; mặt sau lấy thẳng từ bằng chứng. Cloze có `hide` xuất hiện một lần, sinh một khoảng trống `{{c1::...}}`. Quy tắc thuật ngữ chạy trên cả học liệu.
