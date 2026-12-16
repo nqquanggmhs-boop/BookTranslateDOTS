@@ -183,10 +183,8 @@ class Workflow(unittest.TestCase):
             ("X<sup>2<sub>3</sub>+</sup>", "X<sup>2<sub>3</sub></sup>+"),
             ("2<sup>+</sup>", "2<sup></sup>+"),
             ("10<sup>−3</sup> cm", "10−<sup>3</sup> cm"),
-            ("X<sub>0</sub>0", "X0<sub>0</sub>"),
             ("X<sub>2</sub>", "X<sub></sub>2"),
             ("X<sub>0</sub>0", "X<sub>00</sub>"),
-            ("2<sup>3</sup> 3", "2 3<sup>3</sup>"),
             ("X<sub>2</sub> Y<sub>3</sub>", "X<sub>3</sub> Y<sub>2</sub>"),
             ("X<sub>2</sub> Y<sup>3</sup>", "X<sub>3</sub> Y<sup>2</sup>"),
             ("10<sup><em>3</em></sup> cm", "10<sup><em></em></sup>3 cm"),
@@ -243,7 +241,9 @@ class Workflow(unittest.TestCase):
                 issues = _qa(dict(kind="paragraph", text=en), vi, rules)
                 self.assertFalse(any(p["severity"] == "error" for p in issues))
                 self.assertIn("number_order", [p["code"] for p in issues])
-        self.assertIn("numeric_script", self.script_errors(
+        self.assertIn("numeric_scope", self.script_errors("2<sup>3</sup> 3", "2 3<sup>3</sup>"))
+        self.assertIn("numeric_scope", self.script_errors("X<sub>0</sub>0", "X0<sub>0</sub>"))
+        self.assertIn("numeric_mismatch", self.script_errors(
             "2 cm and 3 cm<sup>2</sup>", "3 cm và 2 cm<sup>2</sup>"))
 
     def test_cli_refuses_changed_grouped_amount_even_after_acknowledging_note(self):
@@ -258,7 +258,9 @@ class Workflow(unittest.TestCase):
         meta = self.cli("check", self.path, "--out", proof, code=1)
         self.assertEqual(meta["status"], "blocked")
         findings = obj(proof / "qa.json")["findings"]
-        self.assertIn("numeric_mismatch", [p["code"] for p in findings if p["id"] == "a3"])
+        codes = [p["code"] for p in findings if p["id"] == "a3"]
+        self.assertIn("numeric_mismatch", codes)
+        self.assertNotIn("numeric_script", codes)
         self.approval.write_bytes(encode(self.decide()))
         self.assertIn("QA failed", self.cli("release", self.path, "--review", self.approval,
                                             "--out", self.out, code=2))
@@ -339,7 +341,14 @@ class Workflow(unittest.TestCase):
         self.check_script_gate("Paper: Label <sup>2+</sup>.", "Giấy: Nhãn <sup>2</sup>+.",
                                "Giấy: Nhãn <sup>2+</sup>.")
 
-    def check_script_gate(self, original, misplaced, corrected):
+    def test_cli_blocks_unchanged_total_moved_across_note_region(self):
+        self.check_script_gate(
+            "Length 8 mm. Tile.<sup>12</sup> Width 9 mm.",
+            "Chiều dài 9 mm. Ô gạch.<sup>12</sup> Chiều rộng 8 mm.",
+            "Chiều dài 8 mm. Ô gạch.<sup>12</sup> Chiều rộng 9 mm.",
+            expected_code="numeric_scope")
+
+    def check_script_gate(self, original, misplaced, corrected, expected_code="numeric_script"):
         path = self.directory / "source.json"
         source = obj(path)
         source["chapters"][0]["segments"][2]["text"] = original
@@ -350,7 +359,7 @@ class Workflow(unittest.TestCase):
         self.translations.write_bytes(encode(packet.packet(values)))
         proof = self.temp / "proof"
         self.cli("check", self.path, "--out", proof, code=1)
-        self.assertIn("numeric_script", [p["code"] for p in obj(proof / "qa.json")["findings"]])
+        self.assertIn(expected_code, [p["code"] for p in obj(proof / "qa.json")["findings"]])
         self.approval.write_bytes(encode(self.decide()))
         self.assertIn("QA failed", self.cli("release", self.path, "--review", self.approval,
                                             "--out", self.out, code=2))

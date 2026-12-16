@@ -67,6 +67,24 @@ class ProseCitations(unittest.TestCase):
         self.assertIn(("error", "numeric_script"), self.codes(
             "Paper.<sup>7</sup> then fold.<sup>9</sup>", "Bài báo<sup>9</sup> rồi gấp<sup>7</sup>"))
 
+    def test_matching_script_does_not_mislabel_actual_baseline_differences(self):
+        for en, vi in [
+            ("Length 8 mm.", "Chiều dài 9 mm."),
+            ("Error −8 mV.", "Sai số 8 mV."),
+            ("Flow 3 L/min.", "Lưu lượng 3 L/s."),
+            ("Length 2 to 4 mm.", "Chiều dài 2 và 4 mm."),
+        ]:
+            with self.subTest(en=en, vi=vi):
+                codes = self.codes(f"{en} Tile.<sup>12</sup>", f"{vi} Ô gạch.<sup>12</sup>")
+                self.assertEqual([code for level, code in codes if level == "error"],
+                                 ["numeric_mismatch"])
+
+    def test_numeric_scope_still_blocks_unchanged_totals_around_a_note(self):
+        codes = self.codes(
+            "Length 8 mm. Tile.<sup>12</sup> Width 9 mm.",
+            "Chiều dài 9 mm. Ô gạch.<sup>12</sup> Chiều rộng 8 mm.")
+        self.assertEqual([code for level, code in codes if level == "error"], ["numeric_scope"])
+
     def test_mixed_quantities_are_never_rescued_by_matching_a_note(self):
         for en, vi in [
             ("At least 1,000 mg paper.", "Ít nhất 1 mg bài báo"),
