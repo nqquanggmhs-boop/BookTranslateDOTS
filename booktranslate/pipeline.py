@@ -178,6 +178,7 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
     original, good_original = inline_tags(source)
     translated, good_translation = inline_tags(vi)
     numeric_text = boundary_text = None
+    region_mismatch = False
     if original != translated or not good_original or not good_translation:
         error("inline_tags", "Restore balanced inline tags and their original order.")
     elif any(tag in SCRIPT_TAGS for tag in original):
@@ -195,13 +196,24 @@ def _qa(unit: dict, vi: str, rules: Rules) -> list[dict]:
         before, en_view = _script_view(en_parts, citations)
         after, vi_view = _script_view(vi_parts, citations)
         if before != after:
-            error("numeric_script", "Restore numbers and signs in their original sup/sub regions.")
+            # Script entries have (numbers, signs, split); baseline entries
+            # have (number counts, attached base). Only the first is a change
+            # inside a sup/sub region, but both must remain blocking.
+            if [part for part in before if len(part) == 3] != [
+                    part for part in after if len(part) == 3]:
+                error("numeric_script", "Restore numbers and signs in their original sup/sub regions.")
+            else:
+                region_mismatch = True
         if before or after:
             numeric_text = en_view, vi_view
     clean_en = INLINE.sub("", source).strip()
     clean_vi = INLINE.sub("", vi.replace(SPLIT, " ")).strip()
     require(clean_en and clean_vi, "segment without usable text")
-    problems.extend(check_text(clean_en, clean_vi, rules, numeric_text=numeric_text))
+    text_findings = check_text(clean_en, clean_vi, rules, numeric_text=numeric_text)
+    if region_mismatch and not any(item["severity"] == "error" and item["code"] == "numeric_mismatch"
+                                   for item in text_findings):
+        error("numeric_scope", "Restore numbers and signs to their original regions around inline scripts.")
+    problems.extend(text_findings)
     if boundary_text is not None:
         for finding in check_terms(boundary_text, rules):
             if finding not in problems:
