@@ -5,8 +5,9 @@ from collections import defaultdict
 from html import escape
 from itertools import groupby
 from pathlib import Path
+import re
 
-from .pipeline import Assessment, INLINE
+from .pipeline import Assessment, INLINE, _prose_only
 from .storage import (decode, digest, encode, fields, no_links, read, require,
                       safe_child, version)
 
@@ -130,6 +131,39 @@ def _review_index(run: Assessment) -> str:
             + "\n".join(rows) + '</ol></nav>')
 
 
+_NOTE_EDGE = re.compile(
+    r"(?P<sentence>[^\W\d_]+(?: [^\W\d_]+)*\.)(?P<space> ?)"
+    r"<sup>(?P<note>[1-9][0-9]{0,3})</sup>(?P<next>(?: [^\W\d_]+)+\.)?"
+)
+# A stand-alone "A" can also mean ampere. Only recognize a complete, plain
+# follow-up sentence with an unmistakable study/report noun on each side.
+_EN_FOLLOWUP = re.compile(r" A (?:(?:separate|related|later|subsequent) )?"
+                          r"(?:study|report|paper|review)\.")
+_VI_FOLLOWUP = re.compile(r" Một (?:nghiên cứu|báo cáo|bài báo|bài tổng quan)"
+                          r"(?: khác| riêng| tiếp theo)?\.")
+_NOTE_EDGE_HINT = (
+    '<br><span class="note-boundary-hint">Cần đối chiếu trang gốc: kiểm tra dấu câu, '
+    'vị trí số mũ và ranh giới câu. Chưa xác nhận số mũ là trích dẫn; '
+    'lỗi vẫn chặn xuất.</span>'
+)
+
+
+def _suggest_note_boundary(row: dict) -> bool:
+    """Suggest a visual check only; this does not classify a number as a note."""
+    if row["kind"] != "paragraph" or row.get("split_count", 0):
+        return False
+    en, vi = (_NOTE_EDGE.fullmatch(row[key]) for key in ("text", "vi"))
+    if (not en or not vi or en["note"] != vi["note"]
+            or not all(_prose_only(side["sentence"]) for side in (en, vi))):
+        return False
+    if not en["next"] and not vi["next"]:
+        return en["space"] != vi["space"]
+    return bool(not en["space"] and not vi["space"]
+                and _EN_FOLLOWUP.fullmatch(en["next"] or "")
+                and _VI_FOLLOWUP.fullmatch(vi["next"] or ""))
+
+
+
 def _html(run: Assessment, proof: bool, demo: bool = False) -> bytes:
     cfg = run.source.project
     title = escape(cfg["title"])
@@ -152,13 +186,22 @@ def _html(run: Assessment, proof: bool, demo: bool = False) -> bytes:
                      f'{len(run.report["warnings"])} cảnh báo · '
                      f'{len(run.items)} học liệu cần đọc lại</p>')
         lines.append(_review_index(run))
-        for f in run.report["findings"]:
+        findings = run.report["findings"]
+        rows = {row["id"]: row for row in run.segments}
+        other_errors = {f["id"] for f in findings if f["scope"] == "translation"
+                        and f["severity"] == "error" and f["code"] != "numeric_mismatch"}
+        for f in findings:
             fid = f["finding_id"]
             target = f"finding-{fid}"
+            hint = ""
+            if (f["scope"] == "translation" and f["severity"] == "error"
+                    and f["code"] == "numeric_mismatch" and f["id"] not in other_errors
+                    and _suggest_note_boundary(rows[f["id"]])):
+                hint = _NOTE_EDGE_HINT
             annotated[f["scope"], f["id"]].append(
                 f'<div class="issue" id="{target}" tabindex="-1">'
                 f'<strong>{_SEVERITY[f["severity"]]} {fid}</strong> · {escape(f["code"])}: '
-                f'{escape(f["message"])}<br>{_back(target, fid)}</div>')
+                f'{escape(f["message"])}{hint}<br>{_back(target, fid)}</div>')
     chapters = groupby(run.segments, key=lambda row: row["chapter"])
     for cid, group in chapters:
         segments = list(group)
